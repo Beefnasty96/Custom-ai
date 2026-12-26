@@ -4,9 +4,9 @@ An Android app that runs an open AI model entirely on the phone. It has no inter
 
 ## Install
 
-1. Open the [latest release](https://github.com/Beefnasty96/Custom-ai/releases/latest) in the phone's browser and download `Contained.apk`.
+1. In the phone's browser, download [Contained.apk](https://github.com/Beefnasty96/Custom-ai/raw/downloads/Contained.apk) and open it.
 2. In the app, download a Gemma 4 model through your browser, then choose the downloaded file.
-3. Add files in **Library**. `LootShoot-library.zip` in the release holds the Loot Shoot game's scripts.
+3. Add files in **Library**. [LootShoot-library.zip](https://github.com/Beefnasty96/Custom-ai/raw/downloads/LootShoot-library.zip) holds the Loot Shoot game's scripts.
 
 ## Build
 
