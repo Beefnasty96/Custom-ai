@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Contained</string>
+    <string name="share_label">Add to Contained</string>
+    <color name="icon_background">#10231F</color>
+    <style name="Theme.Contained" parent="android:Theme.Material.NoActionBar" />
+</resources>
