@@ -109,4 +109,47 @@ class CoreTest {
         assertEquals("firearm.gd", idx.search("how does reload work in firearm.gd?").first().passage.docName)
         assertEquals("weapon_db.gd", idx.search("open the weapon database").first().passage.docName)
     }
+
+    @Test fun webPagesKeepTheArticleAndItsCode() {
+        val filler = "Moves the body based on velocity. ".repeat(10)
+        val page = HtmlText.read("<html><head><title>CharacterBody3D</title><script>x()</script></head><body><nav>Menu</nav>" +
+            "<div role='main'><h1>Moving</h1><p>$filler</p><pre>func _process():\n    if a:\n        b()</pre><ul><li>One</li></ul></div><footer>Foot</footer></body></html>")
+        assertEquals("CharacterBody3D", page.title)
+        assertTrue("## Moving" in page.text && "\n    if a:\n        b()" in page.text && "- One" in page.text)
+        assertTrue("Menu" !in page.text && "Foot" !in page.text && "x()" !in page.text)
+        assertTrue(TextChunker().split(page.text).any { "\n    if a:\n        b()" in it })
+    }
+
+    @Test fun webPagesCanLeaveOutAPart() {
+        val page = HtmlText.read("<body><div class='highlight-csharp'><pre>Emit();</pre></div><pre>emit()</pre></body>", ".highlight-csharp")
+        assertEquals("emit()", page.text)
+    }
+
+    @Test fun readsTheModelsWebDecision() {
+        assertEquals(WebQuery(WebSource.WIKIPEDIA, "height of Mackinac Bridge"), WebPlan.parse("WIKI: height of Mackinac Bridge\n"))
+        assertEquals(WebQuery(WebSource.GODOT_DOCS, "CharacterBody3D move_and_slide"), WebPlan.parse("**GODOT**: \"CharacterBody3D move_and_slide\""))
+        assertEquals(null, WebPlan.parse("NONE"))
+        assertEquals(null, WebPlan.parse("I think no lookup is needed."))
+        assertEquals(null, WebPlan.parse(""))
+    }
+
+    @Test fun spotsLinks() {
+        assertEquals(listOf("https://a.org/x_(y"), WebPlan.links("see https://a.org/x_(y)."))
+        assertTrue(WebPlan.isJustALink("Some page title https://a.org/x"))
+        assertTrue(!WebPlan.isJustALink("note ".repeat(60) + "https://a.org/x") && !WebPlan.isJustALink("no link"))
+    }
+
+    @Test fun searchCanBeLimitedToSomeDocuments() {
+        val idx = index("a.txt" to "boiler boiler", "b.txt" to "one boiler here")
+        assertEquals(listOf("b.txt"), idx.search("boiler", only = setOf("b.txt")).map { it.passage.docName })
+    }
+
+    @Test fun noticesRequestsToLearnATopic() {
+        assertEquals("terminal ballistics", WebPlan.topicToLearn("Learn about terminal ballistics."))
+        assertEquals("the 1911 pistol", WebPlan.topicToLearn("add the 1911 pistol to your knowledge base"))
+        assertEquals(null, WebPlan.topicToLearn("What did I learn about ballistics?"))
+        assertEquals(null, WebPlan.topicToLearn("add a new pistol to the weapon database"))
+        assertEquals(setOf(WebSource.WIKIPEDIA), WebPlan.sourcesFor("ballistics"))
+        assertEquals(2, WebPlan.sourcesFor("Godot signals").size)
+    }
 }

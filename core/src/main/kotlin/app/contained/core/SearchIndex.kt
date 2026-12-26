@@ -73,7 +73,8 @@ class SearchIndex(private val passages: List<Passage>) {
         averageLength = if (passages.isEmpty()) 1.0 else maxOf(lengths.average(), 1.0)
     }
 
-    fun search(query: String, limit: Int = 5): List<Hit> {
+    /** With [only], looks in just those documents. */
+    fun search(query: String, limit: Int = 5, only: Set<String>? = null): List<Hit> {
         val terms = Terms.of(query).distinct()
         if (terms.isEmpty() || limit <= 0) return emptyList()
         val scores = HashMap<Int, Double>()
@@ -81,6 +82,7 @@ class SearchIndex(private val passages: List<Passage>) {
             val found = postings[term] ?: continue
             val idf = ln(1 + (passages.size - found.size + 0.5) / (found.size + 0.5))
             for ((i, n) in found) {
+                if (only != null && passages[i].docId !in only) continue
                 val norm = n + K1 * (1 - B + B * lengths[i] / averageLength)
                 scores[i] = (scores[i] ?: 0.0) + idf * n * (K1 + 1) / norm
             }

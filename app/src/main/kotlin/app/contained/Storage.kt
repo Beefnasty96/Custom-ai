@@ -29,6 +29,20 @@ internal fun File.writeSafely(text: String) {
     if (!tmp.renameTo(this)) error("Couldn't save $name.")
 }
 
+internal fun pdfText(input: InputStream): String = PDDocument.load(input).use { PDFTextStripper().getText(it) }
+
+/** Null when there is more than [limit] bytes. */
+internal fun InputStream.readAtMost(limit: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(1 shl 16)
+    while (true) {
+        val n = read(buffer)
+        if (n < 0) return out.toByteArray()
+        out.write(buffer, 0, n)
+        if (out.size() > limit) return null
+    }
+}
+
 data class FileInfo(val name: String, val size: Long)
 
 fun Context.fileInfo(uri: Uri): FileInfo {
@@ -41,8 +55,9 @@ fun Context.fileInfo(uri: Uri): FileInfo {
 data class LibraryDoc(val id: String, val name: String, val chars: Int, val addedAt: Long)
 
 /** The knowledge library: one text file per document plus a small index file. Call off the main thread. */
-class LibraryStore(private val context: Context) {
-    private val dir = File(context.filesDir, "library").apply { mkdirs() }
+class LibraryStore(private val context: Context, private val dir: File) {
+    init { dir.mkdirs() }
+
     private val listing = File(dir, "index.json")
     private val chunker = TextChunker()
 
@@ -62,6 +77,14 @@ class LibraryStore(private val context: Context) {
             throw UnreadableDocument("No text found in $name. If it's a scan or a photo, the app can't read it yet.")
         }
         addAll(mapOf(name to text))
+    }
+
+    /** Adds pages from the web and returns the ids they were given. */
+    fun addFound(pages: List<Found>): Set<String> {
+        if (pages.isEmpty()) return emptySet()
+        val texts = pages.associate { it.name to it.text }
+        addAll(texts)
+        return docs.filter { it.name in texts }.map { it.id }.toSet()
     }
 
     /** Returns how many documents came out of the file: one, or many for a zip. */
@@ -113,17 +136,6 @@ class LibraryStore(private val context: Context) {
         return found.size
     }
 
-    private fun InputStream.readAtMost(limit: Int): ByteArray? {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(1 shl 16)
-        while (true) {
-            val n = read(buffer)
-            if (n < 0) return out.toByteArray()
-            out.write(buffer, 0, n)
-            if (out.size() > limit) return null
-        }
-    }
-
     @Synchronized private fun addAll(texts: Map<String, String>) {
         val old = docs.filter { it.name in texts }
         val added = texts.map { (name, text) ->
@@ -156,7 +168,7 @@ class LibraryStore(private val context: Context) {
     private fun textFile(id: String) = File(dir, "$id.txt")
 
     private fun extract(name: String, input: InputStream): String = when (name.substringAfterLast('.', "").lowercase()) {
-        "pdf" -> PDDocument.load(input).use { PDFTextStripper().getText(it) }
+        "pdf" -> pdfText(input)
         "docx" -> DocumentText.docx(input)
         else -> DocumentText.plain(input.readBytes())
     }
@@ -175,8 +187,8 @@ data class Chat(val id: String, val messages: List<ChatMessage>, val updatedAt: 
     val title: String get() = messages.firstOrNull { it.fromUser }?.text?.take(60) ?: "New chat"
 }
 
-class ChatStore(context: Context) {
-    private val dir = File(context.filesDir, "chats").apply { mkdirs() }
+class ChatStore(private val dir: File) {
+    init { dir.mkdirs() }
 
     fun all(): List<Chat> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
         .mapNotNull { f -> runCatching { read(f) }.getOrNull() }.sortedByDescending { it.updatedAt }

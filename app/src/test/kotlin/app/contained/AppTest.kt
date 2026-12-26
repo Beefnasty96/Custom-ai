@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import app.contained.core.UnreadableDocument
+import app.contained.core.WebSource
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -29,13 +30,13 @@ class StorageTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
 
     @Test fun libraryKeepsReplacesRemovesAndRestores() {
-        val store = LibraryStore(context).apply { load() }
+        val store = LibraryStore(context, File(context.filesDir, "library")).apply { load() }
         store.add("lease.pdf", "Rent is 900 a month.")
         store.add("lease.pdf", "Rent is 950 a month.")
         store.add("a/b: notes", "Boiler pressure is 1.5 bar.")
         assertEquals(2, store.docs.size)
 
-        val reopened = LibraryStore(context).apply { load() }
+        val reopened = LibraryStore(context, File(context.filesDir, "library")).apply { load() }
         assertTrue("950" in reopened.index.search("how much is the rent").first().passage.text)
 
         val backup = ByteArrayOutputStream().also(reopened::export).toByteArray()
@@ -52,7 +53,7 @@ class StorageTest {
                 it.putNextEntry(java.util.zip.ZipEntry("game/icon.png")); it.write(byteArrayOf(1, 2, 3))
             }
         }.toByteArray().inputStream()
-        val store = LibraryStore(context).apply { load() }
+        val store = LibraryStore(context, File(context.filesDir, "library")).apply { load() }
         assertEquals(1, store.addZip(zip(5)))
         assertEquals(1, store.addZip(zip(9)))
         assertEquals(1, store.docs.size)
@@ -60,15 +61,15 @@ class StorageTest {
     }
 
     @Test fun emptyDocumentsAreRefused() {
-        val store = LibraryStore(context).apply { load() }
+        val store = LibraryStore(context, File(context.filesDir, "library")).apply { load() }
         assertThrows(UnreadableDocument::class.java) { store.add("scan.pdf", "  \n") }
         assertEquals(0, store.docs.size)
     }
 
     @Test fun chatsSurviveReopening() {
         val chat = Chat("one", listOf(ChatMessage(true, "Hi"), ChatMessage(false, "Hello", listOf("lease.pdf"))), 5)
-        ChatStore(context).save(chat)
-        assertEquals(listOf(chat), ChatStore(context).all())
+        ChatStore(File(context.filesDir, "chats")).save(chat)
+        assertEquals(listOf(chat), ChatStore(File(context.filesDir, "chats")).all())
     }
 
     @Test fun readsPdf() {
@@ -81,9 +82,100 @@ class StorageTest {
             }
             pdf.save(file)
         }
-        val store = LibraryStore(context).apply { load() }
+        val store = LibraryStore(context, File(context.filesDir, "library")).apply { load() }
         store.addFile(android.net.Uri.fromFile(file))
         assertEquals("manual.pdf", store.index.search("alarm reset").first().passage.docName)
+    }
+}
+
+/** Answers from memory, in the shapes that Wikipedia and Read the Docs use. */
+private class FakeWeb(context: Context) : WebClient(context) {
+    var connected = true
+    val asked = mutableListOf<String>()
+    override fun online() = connected
+    override fun <T> request(url: String, read: (String, ByteArray, java.nio.charset.Charset) -> T): T {
+        asked += url
+        val (type, body) = when {
+            "list=search" in url -> "application/json" to """{"query":{"search":[{"title":"External ballistics"}]}}"""
+            "prop=extracts" in url -> "application/json" to """{"query":{"pages":[{"title":"External ballistics","extract":"Bullet drop is caused by gravity."}]}}"""
+            "/_/api/v3/search" in url -> "application/json" to """{"results":[{"title":"C# signals","path":"/en/stable/tutorials/scripting/c_sharp/c_sharp_signals.html"},{"title":"Signals","path":"/en/stable/signals.html","domain":"https://docs.godotengine.org"}]}"""
+            else -> "text/html; charset=utf-8" to "<title>Signals</title><main>Nodes emit signals to tell others that something happened.</main>"
+        }
+        return read(type, body.toByteArray(), Charsets.UTF_8)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ProjectsAndWebTest {
+    private val app get() = ApplicationProvider.getApplicationContext<ContainedApp>()
+
+    private fun MainViewModel.settle() {
+        val end = System.currentTimeMillis() + 10_000
+        do {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        } while (working != null && System.currentTimeMillis() < end)
+        assertEquals(null, working)
+    }
+
+    @Test fun versionOneDataBecomesTheFirstProject() {
+        LibraryStore(app, File(app.filesDir, "library")).apply { load(); add("lease.pdf", "Rent is 950.") }
+        ChatStore(File(app.filesDir, "chats")).save(Chat("one", listOf(ChatMessage(true, "Hi")), 5))
+        app.getSharedPreferences("settings", 0).edit().putString("instructions", "Be brief.").commit()
+        val vm = MainViewModel(app).apply { settle() }
+        assertEquals(listOf("lease.pdf"), vm.docs.map { it.name })
+        assertEquals(listOf("one"), vm.chats.map { it.id })
+        assertEquals("Be brief.", vm.project.instructions)
+        assertEquals("lease.pdf", MainViewModel(app).apply { settle() }.docs.single().name)
+    }
+
+    @Test fun projectsKeepTheirThingsApart() {
+        app.web = FakeWeb(app).apply { connected = false }
+        val vm = MainViewModel(app).apply { settle() }
+        vm.addNote("home", "Boiler notes"); vm.settle()
+        vm.createProject("Loot Shoot"); vm.settle()
+        assertEquals(0, vm.docs.size)
+        vm.addNote("game", "Enemy notes"); vm.settle()
+        vm.changeInstructions("Write GDScript.")
+        vm.openProject(vm.projects.first()); vm.settle()
+        assertEquals(listOf("home"), vm.docs.map { it.name })
+        vm.deleteProject(vm.projects.last()); vm.settle()
+        assertEquals(listOf("General"), MainViewModel(app).projects.map { it.name })
+    }
+
+    @Test fun topicsWaitForAConnectionThenFillTheLibrary() {
+        val web = FakeWeb(app).apply { connected = false }
+        app.web = web
+        val vm = MainViewModel(app).apply { settle() }
+        vm.addTopic("Godot ballistics", WebSource.entries.toSet()); vm.settle()
+        assertEquals(0, vm.docs.size)
+        assertEquals(0L, app.projects.all().single().topics.single().learnedAt)
+        web.connected = true
+        vm.learnWaitingTopics(); vm.settle()
+        assertEquals(setOf("External ballistics (Wikipedia)", "Signals (Godot docs)"), vm.docs.map { it.name }.toSet())
+        assertTrue(vm.project.topics.single().learnedAt > 0)
+        web.asked.clear()
+        vm.learnWaitingTopics(); vm.settle()
+        assertEquals(0, web.asked.size)
+    }
+
+    @Test fun nothingIsRequestedWithTheWebSwitchedOff() {
+        val web = FakeWeb(app)
+        app.web = web
+        val vm = MainViewModel(app).apply { settle() }
+        vm.changeUseWeb(false)
+        vm.addTopic("ballistics", setOf(WebSource.WIKIPEDIA)); vm.settle()
+        vm.addLink("https://example.org/x"); vm.settle()
+        assertEquals(0, web.asked.size)
+        assertEquals(0, vm.docs.size)
+    }
+
+    @Test fun savesALink() {
+        app.web = FakeWeb(app)
+        val vm = MainViewModel(app).apply { settle() }
+        vm.addShared("", "Signals https://www.example.org/x"); vm.settle()
+        assertEquals("Signals (example.org)", vm.docs.single().name)
     }
 }
 
@@ -119,8 +211,12 @@ class UiTest {
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Shared").fetchSemanticsNodes().isNotEmpty() }
         shot("library")
+        rule.onNodeWithText("Learn from the web").performClick()
+        rule.onNodeWithText("Learn it").assertExists()
+        shot("learn")
         rule.onNodeWithText("Settings").performClick()
         rule.onNodeWithText("Use my library in answers").assertExists()
+        rule.onNodeWithText("Use the web when online").assertExists()
         shot("settings")
     }
 }

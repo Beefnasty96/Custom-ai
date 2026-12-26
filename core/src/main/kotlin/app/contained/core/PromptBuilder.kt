@@ -5,7 +5,7 @@ data class Turn(val fromUser: Boolean, val text: String)
 /** Decides what the model sees each turn, so that it always fits the model's context window. */
 object PromptBuilder {
     const val DEFAULT_INSTRUCTIONS =
-        "You are a helpful assistant running entirely on the user's phone, with no internet access. " +
+        "You are a helpful assistant running entirely on the user's phone. " +
             "Be clear and concise. If you are not sure of something, say so."
 
     /** A short follow-up such as "and how much is it?" is searched together with the question before it. */

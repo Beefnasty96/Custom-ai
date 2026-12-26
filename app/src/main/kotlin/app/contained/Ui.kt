@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import app.contained.core.WebSource
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +52,7 @@ fun ContainedUi(vm: MainViewModel) {
     MaterialTheme(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
         var screen by rememberSaveable { mutableStateOf(Screen.Chat) }
         var showChats by remember { mutableStateOf(false) }
+        var showProjects by remember { mutableStateOf(false) }
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(vm.notice) { vm.notice?.let { vm.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
         BackHandler(screen != Screen.Chat) { screen = Screen.Chat }
@@ -58,7 +60,12 @@ fun ContainedUi(vm: MainViewModel) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(if (screen == Screen.Chat) "Contained" else screen.name) },
+                    title = {
+                        TextButton({ showProjects = true }) {
+                            Text("${vm.project.name}  \u25BE", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleLarge)
+                        }
+                    },
                     actions = {
                         if (screen == Screen.Chat) {
                             TextButton({ showChats = true }, enabled = !vm.busy) { Text("Chats") }
@@ -85,6 +92,7 @@ fun ContainedUi(vm: MainViewModel) {
                 }
             }
         }
+        if (showProjects) ProjectList(vm) { showProjects = false }
         if (showChats) ChatList(vm) { showChats = false }
     }
 }
@@ -95,7 +103,7 @@ private fun ModelSetup(vm: MainViewModel) = Column(
     verticalArrangement = Arrangement.spacedBy(16.dp),
 ) {
     Text("Add a model to start", style = MaterialTheme.typography.headlineSmall)
-    Text("This app has no internet permission, so your browser downloads the model and you hand it over once. After that everything runs on this phone.")
+    Text("Your browser downloads the model and you hand it over once. After that the AI runs on this phone, with or without a connection.")
     ModelButtons(vm)
     Text("You can add documents in Library before the model is ready.", color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -140,7 +148,7 @@ private fun ChatScreen(vm: MainViewModel) {
             items(vm.chat.messages) { Bubble(it, vm) }
             vm.draftReply?.let { draft ->
                 item {
-                    Bubble(ChatMessage(false, draft.ifEmpty { "Thinking. The first answer also loads the model, so it takes longer." }), null)
+                    Bubble(ChatMessage(false, draft.ifEmpty { vm.phase.ifEmpty { "Thinking" } + ". The first answer also loads the model, so it takes longer." }), null)
                 }
             }
         }
@@ -149,6 +157,9 @@ private fun ChatScreen(vm: MainViewModel) {
                 Photo(photo.path, Modifier.size(56.dp))
                 TextButton(vm::removePhoto) { Text("Remove photo") }
             }
+        }
+        Row(Modifier.padding(horizontal = 12.dp)) {
+            FilterChip(vm.useWeb, { vm.changeUseWeb(!vm.useWeb) }, { Text(if (vm.useWeb) "Web on" else "Web off") })
         }
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 6)
@@ -231,8 +242,52 @@ private fun ChatList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet(cl
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProjectList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet(close) {
+    var naming by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Project?>(null) }
+    LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+        item {
+            Text("Projects", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
+            Text("Each project keeps its own chats, library, topics and instructions.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(vm.projects, key = { it.id }) { p ->
+            val current = p.id == vm.project.id
+            ListItem({ Text(p.name, fontWeight = if (current) FontWeight.Bold else null) },
+                Modifier.clickable { vm.openProject(p); close() },
+                supportingContent = if (current) ({ Text("Open now") }) else null,
+                trailingContent = {
+                    Row {
+                        if (current) TextButton({ renaming = true; naming = p.name }) { Text("Rename") }
+                        if (vm.projects.size > 1) TextButton({ deleting = p }) { Text("Delete") }
+                    }
+                })
+        }
+        item { Button({ renaming = false; naming = "" }, Modifier.fillMaxWidth().padding(16.dp)) { Text("New project") } }
+    }
+    naming?.let { name ->
+        AlertDialog({ naming = null }, {
+            TextButton({
+                if (renaming) vm.renameProject(name) else { vm.createProject(name); close() }
+                naming = null
+            }, enabled = name.isNotBlank()) { Text(if (renaming) "Rename" else "Create") }
+        }, dismissButton = { TextButton({ naming = null }) { Text("Cancel") } },
+            title = { Text(if (renaming) "Rename project" else "New project") },
+            text = { OutlinedTextField(name, { naming = it }, label = { Text("Name") }, singleLine = true) })
+    }
+    deleting?.let { p ->
+        AlertDialog({ deleting = null }, { TextButton({ vm.deleteProject(p); deleting = null }) { Text("Delete") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+            title = { Text("Delete ${p.name}?") }, text = { Text("Its chats and library are erased from this phone. This can't be undone.") })
+    }
+}
+
 @Composable
 private fun LibraryScreen(vm: MainViewModel) {
+    var learning by rememberSaveable(vm.project.id) { mutableStateOf(false) }
     var writing by rememberSaveable { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<LibraryDoc?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addFiles(it) }
@@ -244,14 +299,32 @@ private fun LibraryScreen(vm: MainViewModel) {
         NoteEditor({ writing = false }) { title, text -> vm.addNote(title, text); writing = false }
         return
     }
+    if (learning) {
+        WebEditor(vm) { learning = false }
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         item {
+            Button({ learning = true }, Modifier.fillMaxWidth(), enabled = free) { Text("Learn from the web") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ pick.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = free) { Text("Add files") }
+                FilledTonalButton({ pick.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = free) { Text("Add files") }
                 FilledTonalButton({ writing = true }, Modifier.weight(1f), enabled = free) { Text("Write a note") }
             }
-            Text("Takes PDF, Word (.docx), text, CSV, code, and a .zip of a whole code project. You can also use Share in another app and pick Contained. Adding a file with the same name replaces the old one.",
+            Text("Takes PDF, Word (.docx), text, CSV, code, and a .zip of a whole code project. You can also share a file, text or web page from another app and pick Contained. Adding something with the same name replaces the old one.",
                 Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(vm.project.topics, key = { "topic " + it.name }) { t ->
+            ListItem({ Text(t.name) }, overlineContent = { Text("Topic") },
+                supportingContent = {
+                    Text(if (t.learnedAt == 0L) "Waiting for a connection" else "Read up on ${DateUtils.getRelativeTimeSpanString(t.learnedAt)}")
+                },
+                trailingContent = {
+                    Row {
+                        if (t.learnedAt != 0L) TextButton({ vm.addTopic(t.name, t.sources) }, enabled = free) { Text("Refresh") }
+                        TextButton({ vm.forgetTopic(t) }, enabled = free) { Text("Forget") }
+                    }
+                })
+            HorizontalDivider()
         }
         if (vm.docs.isEmpty()) item { Text("Your library is empty.", Modifier.padding(vertical = 24.dp)) }
         items(vm.docs, key = { it.id }) { d ->
@@ -276,6 +349,35 @@ private fun LibraryScreen(vm: MainViewModel) {
 }
 
 @Composable
+private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    var topic by rememberSaveable { mutableStateOf("") }
+    var wiki by rememberSaveable { mutableStateOf(true) }
+    var godot by rememberSaveable { mutableStateOf(false) }
+    var link by rememberSaveable { mutableStateOf("") }
+    BackHandler(onBack = close)
+    Text("Learn a topic", style = MaterialTheme.typography.titleLarge)
+    Text("The app saves up to five pages from each place you pick into ${vm.project.name}. If you're offline, the topic waits until the app is open with a connection.")
+    OutlinedTextField(topic, { topic = it }, Modifier.fillMaxWidth(), label = { Text("Topic") }, singleLine = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(wiki, { wiki = !wiki }, { Text("Wikipedia") })
+        FilterChip(godot, { godot = !godot }, { Text("Godot docs") })
+    }
+    Button({
+        vm.addTopic(topic, setOfNotNull(WebSource.WIKIPEDIA.takeIf { wiki }, WebSource.GODOT_DOCS.takeIf { godot }))
+        close()
+    }, enabled = topic.isNotBlank() && (wiki || godot)) { Text("Learn it") }
+    HorizontalDivider()
+    Text("Save one page", style = MaterialTheme.typography.titleLarge)
+    OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ vm.addLink(link); close() }, enabled = link.isNotBlank()) { Text("Save page") }
+        TextButton(close) { Text("Cancel") }
+    }
+}
+
+@Composable
 private fun NoteEditor(close: () -> Unit, save: (String, String) -> Unit) = Column(
     Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
 ) {
@@ -295,19 +397,27 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
 ) {
-    var draft by rememberSaveable { mutableStateOf(vm.instructions) }
+    var draft by rememberSaveable(vm.project.id) { mutableStateOf(vm.project.instructions) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my library in answers", Modifier.weight(1f))
         Switch(vm.useLibrary, vm::changeUseLibrary)
     }
-    OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("How the AI should behave") }, minLines = 3, maxLines = 8)
-    Button({ vm.changeInstructions(draft); draft = vm.instructions; vm.notice = "Saved." }, enabled = draft != vm.instructions) { Text("Save") }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Use the web when online")
+            Text("Search words go to Wikipedia or the Godot docs, and links you give it are opened. What it finds is saved to the project.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(vm.useWeb, vm::changeUseWeb)
+    }
+    OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("How the AI should behave in ${vm.project.name}") }, minLines = 3, maxLines = 8)
+    Button({ vm.changeInstructions(draft); draft = vm.project.instructions; vm.notice = "Saved." }, enabled = draft != vm.project.instructions) { Text("Save") }
     HorizontalDivider()
     Text("Model", style = MaterialTheme.typography.titleMedium)
     Text(vm.modelName ?: "None yet")
     if (vm.backend.isNotEmpty()) Text("Running on the ${vm.backend}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     ModelButtons(vm)
     HorizontalDivider()
-    Text("This app has no internet permission, so Android blocks it from sending or receiving anything online.",
+    Text("The AI model, your chats and your library stay on this phone. With the web switched off, the app sends nothing.",
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

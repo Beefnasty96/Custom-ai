@@ -7,8 +7,9 @@ class TextChunker(private val maxChars: Int = 900, private val overlapChars: Int
     }
 
     fun split(text: String): List<String> {
-        val clean = text.replace("\r\n", "\n").replace(Regex("[ \\t\\u00A0]+"), " ")
-            .replace(Regex("\\n\\s*\\n+"), "\n\n").trim()
+        val clean = text.replace("\r\n", "\n").replace('\u00A0', ' ')
+            .replace(Regex("(?<=\\S)[ \\t]+"), " ") // Indentation stays: documents quote code too.
+            .replace(Regex("\\n[ \\t]*\\n\\s*?(?=[ \\t]*\\S)"), "\n\n").trim()
         if (clean.isEmpty()) return emptyList()
         val out = mutableListOf<String>()
         var start = 0

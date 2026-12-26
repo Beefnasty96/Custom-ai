@@ -19,6 +19,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) receive(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        model.learnWaitingTopics()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receive(intent)
@@ -33,6 +38,6 @@ class MainActivity : ComponentActivity() {
         }.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         if (files.isNotEmpty()) model.addFiles(files)
-        else if (!text.isNullOrBlank()) model.addNote(intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(), text)
+        else if (!text.isNullOrBlank()) model.addShared(intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(), text)
     }
 }

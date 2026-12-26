@@ -1,0 +1,102 @@
+package app.contained
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import app.contained.core.HtmlText
+import app.contained.core.UnreadableDocument
+import app.contained.core.WebPage
+import app.contained.core.WebQuery
+import app.contained.core.WebSource
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
+
+/** A page ready for the library. Its name says where it came from, and its first line holds the address. */
+data class Found(val name: String, val text: String)
+
+/** The app's only door to the internet. Everything here blocks, so call it off the main thread. */
+open class WebClient(private val context: Context) {
+    open fun online(): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        return manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    }
+
+    fun find(query: WebQuery, limit: Int): List<Found> = when (query.source) {
+        WebSource.WIKIPEDIA -> wikipedia(query.words, limit)
+        WebSource.GODOT_DOCS -> godot(query.words, limit)
+    }
+
+    fun page(address: String): Found {
+        val url = address.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+        val page = download(url)
+        val host = Uri.parse(url).host.orEmpty().removePrefix("www.")
+        return found(page.title.ifBlank { url.substringAfterLast('/').ifBlank { host } }, host, url, page.text)
+    }
+
+    private fun wikipedia(words: String, limit: Int): List<Found> {
+        val hits = JSONObject(get("$WIKI?action=query&format=json&formatversion=2&list=search&srlimit=$limit&srsearch=${Uri.encode(words)}"))
+            .optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
+        return List(hits.length()) { hits.getJSONObject(it).getString("title") }.mapNotNull { title ->
+            val page = JSONObject(get("$WIKI?action=query&format=json&formatversion=2&prop=extracts&explaintext=1&redirects=1&titles=${Uri.encode(title)}"))
+                .getJSONObject("query").getJSONArray("pages").getJSONObject(0)
+            page.optString("extract").takeIf { it.isNotBlank() }?.let {
+                found(title, "Wikipedia", "https://en.wikipedia.org/wiki/" + Uri.encode(title.replace(' ', '_')), it)
+            }
+        }
+    }
+
+    private fun godot(words: String, limit: Int): List<Found> {
+        val hits = JSONObject(get("$GODOT/_/api/v3/search/?q=${Uri.encode("project:godot/stable ${words.replace(Regex("\\bgodot\\b", RegexOption.IGNORE_CASE), "").trim().ifEmpty { words }}")}")).getJSONArray("results")
+        // The manual also covers C#, C++ and work on the engine itself. Their code misleads GDScript answers.
+        val wantsOther = Regex("c#|c\\+\\+|csharp|gdextension", RegexOption.IGNORE_CASE).containsMatchIn(words)
+        val results = List(hits.length(), hits::getJSONObject).distinctBy { it.getString("path") }
+            .filter { hit -> wantsOther || OTHER_LANGUAGES.none { it in hit.getString("path") } }
+        return results.take(limit).map {
+            val url = GODOT + it.getString("path")
+            found(it.getString("title"), "Godot docs", url, download(url, if (wantsOther) null else ".highlight-csharp").text)
+        }
+    }
+
+    private fun found(title: String, from: String, url: String, text: String): Found {
+        if (text.isBlank()) throw UnreadableDocument("No readable text at $url.")
+        return Found("${title.take(100)} ($from)", "Source: $url\n\n$text")
+    }
+
+    private fun download(url: String, skip: String? = null): WebPage = request(url) { type, bytes, charset ->
+        when {
+            "pdf" in type -> WebPage(url.substringAfterLast('/'), pdfText(bytes.inputStream()))
+            "html" in type || type.isEmpty() -> HtmlText.read(String(bytes, charset), skip)
+            type.startsWith("text/") || "json" in type -> WebPage(url.substringAfterLast('/'), String(bytes, charset))
+            else -> throw UnreadableDocument("The app can't read that kind of link.")
+        }
+    }
+
+    private fun get(url: String): String = request(url) { _, bytes, charset -> String(bytes, charset) }
+
+    protected open fun <T> request(url: String, read: (type: String, body: ByteArray, charset: java.nio.charset.Charset) -> T): T {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.2 (Android offline assistant)")
+            if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode} from $url")
+            val type = connection.contentType.orEmpty().lowercase()
+            val charset = Regex("charset=\"?([\\w-]+)").find(type)?.let { runCatching { charset(it.groupValues[1]) }.getOrNull() }
+            val body = connection.inputStream.use { it.readAtMost(MAX_BYTES) } ?: throw UnreadableDocument("That page is too big.")
+            return read(type, body, charset ?: Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        const val WIKI = "https://en.wikipedia.org/w/api.php"
+        const val GODOT = "https://docs.godotengine.org"
+        val OTHER_LANGUAGES = listOf("/c_sharp/", "/cpp/", "/gdextension/", "/engine_details/", "/contributing/", "/about/")
+        const val MAX_BYTES = 15 * 1024 * 1024
+    }
+}

@@ -34,14 +34,14 @@ class AiEngine(private val context: Context) {
 
     suspend fun reply(
         model: File, instructions: String, history: List<Turn>, message: String, image: File?,
-        onText: (String) -> Unit,
+        temperature: Double = 0.7, onText: (String) -> Unit,
     ) = mutex.withLock {
         stopped = false
         val ready = load(model, vision = image != null)
         val config = ConversationConfig(
             systemInstruction = Contents.of(instructions),
             initialMessages = history.map { if (it.fromUser) Message.user(it.text) else Message.model(it.text) },
-            samplerConfig = SamplerConfig(topK = 64, topP = 0.95, temperature = 0.7),
+            samplerConfig = SamplerConfig(topK = 64, topP = 0.95, temperature = temperature),
         )
         ready.createConversation(config).use { conversation ->
             active = conversation
