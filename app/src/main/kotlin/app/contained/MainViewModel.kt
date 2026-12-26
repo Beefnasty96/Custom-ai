@@ -150,6 +150,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeUseWeb(on: Boolean) { useWeb = on; prefs.edit().putBoolean("useWeb", on).apply() }
 
+    val searchKey: String get() = web.searchKey
+    fun changeSearchKey(key: String) { web.searchKey = key; notice = "Saved." }
+
     fun addShared(title: String, text: String) {
         if (!WebPlan.isJustALink(text)) return addNote(title, text)
         addLink(text)
@@ -222,7 +225,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val query = WebPlan.parse(decision)
                 if (query == null || stopAsked) return emptySet()
                 phase = "Looking up \u201c${query.words}\u201d"
-                web.find(query, PAGES_PER_QUESTION)
+                try {
+                    web.find(query, PAGES_PER_QUESTION).ifEmpty { throw IOException("Nothing found") }
+                } catch (e: Exception) {
+                    // One place failing or coming up empty isn't the end: the other may still know.
+                    Log.w(TAG, "search", e)
+                    val other = if (query.source == WebSource.WHOLE_WEB) WebSource.WIKIPEDIA else WebSource.WHOLE_WEB
+                    val second = try { web.find(query.copy(source = other), PAGES_PER_QUESTION) } catch (_: IOException) { emptyList() }
+                    if (second.isEmpty() && e.message != "Nothing found") throw e
+                    second
+                }
             }
             return library.addFound(pages)
         } catch (e: CancellationException) {
@@ -438,7 +450,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "Contained"
-        const val PAGES_PER_QUESTION = 2
+        const val PAGES_PER_QUESTION = 3
         const val PAGES_PER_TOPIC = 5
     }
 }

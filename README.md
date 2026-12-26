@@ -2,7 +2,7 @@
 
 An Android app that runs an open AI model on the phone, with or without a connection. Each project has its own chats and its own library of files, notes and code that the model searches when it answers.
 
-When the phone is online, the app can look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to the project's library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
+When the phone is online, the app can search the whole web through [Tavily](https://tavily.com), look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to the project's library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
 
 ## Install
 

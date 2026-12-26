@@ -19,6 +19,12 @@ data class Found(val name: String, val text: String)
 
 /** The app's only door to the internet. Everything here blocks, so call it off the main thread. */
 open class WebClient(private val context: Context) {
+    /** Optional. Tavily answers without a key at a lower limit. Kept on the phone and sent only to Tavily. */
+    var searchKey: String
+        get() = settings.getString("searchKey", "").orEmpty()
+        set(value) = settings.edit().putString("searchKey", value.trim()).apply()
+    private val settings get() = context.getSharedPreferences("settings", 0)
+
     open fun online(): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = manager.activeNetwork ?: return false
@@ -28,6 +34,7 @@ open class WebClient(private val context: Context) {
     fun find(query: WebQuery, limit: Int): List<Found> = when (query.source) {
         WebSource.WIKIPEDIA -> wikipedia(query.words, limit)
         WebSource.GODOT_DOCS -> godot(query.words, limit)
+        WebSource.WHOLE_WEB -> wholeWeb(query.words, limit)
     }
 
     fun page(address: String): Found {
@@ -61,6 +68,21 @@ open class WebClient(private val context: Context) {
         }
     }
 
+    private fun wholeWeb(words: String, limit: Int): List<Found> {
+        val body = JSONObject().put("query", words).put("max_results", limit).put("include_raw_content", "text")
+        val access = if (searchKey.isEmpty()) "X-Tavily-Access-Mode" to "keyless" else "Authorization" to "Bearer $searchKey"
+        val hits = JSONObject(request(TAVILY, body.toString(), mapOf(access)) { _, bytes, charset -> String(bytes, charset) })
+            .optJSONArray("results") ?: return emptyList()
+        return List(hits.length(), hits::getJSONObject).mapNotNull { hit ->
+            val url = hit.getString("url")
+            val text = hit.optText("raw_content") ?: hit.optText("content") ?: return@mapNotNull null
+            val host = Uri.parse(url).host.orEmpty().removePrefix("www.")
+            found(hit.optText("title") ?: host, host, url, text.take(MAX_PAGE_CHARS))
+        }
+    }
+
+    private fun JSONObject.optText(key: String) = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+
     private fun found(title: String, from: String, url: String, text: String): Found {
         if (text.isBlank()) throw UnreadableDocument("No readable text at $url.")
         return Found("${title.take(100)} ($from)", "Source: $url\n\n$text")
@@ -77,12 +99,26 @@ open class WebClient(private val context: Context) {
 
     private fun get(url: String): String = request(url) { _, bytes, charset -> String(bytes, charset) }
 
-    protected open fun <T> request(url: String, read: (type: String, body: ByteArray, charset: java.nio.charset.Charset) -> T): T {
+    /** A GET, or a JSON POST when there is something to [send]. */
+    protected open fun <T> request(
+        url: String, send: String? = null, headers: Map<String, String> = emptyMap(),
+        read: (type: String, body: ByteArray, charset: java.nio.charset.Charset) -> T,
+    ): T {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.2 (Android offline assistant)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.3 (Android offline assistant)")
+            headers.forEach(connection::setRequestProperty)
+            if (send != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(send.toByteArray()) }
+            }
+            if (url == TAVILY) when (connection.responseCode) {
+                401, 403 -> throw UnreadableDocument("The web search key wasn't accepted. Check it in Settings.")
+                429, 432, 433 -> throw UnreadableDocument("The free web search limit is used up for now. A free key in Settings raises it.")
+            }
             if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode} from $url")
             val type = connection.contentType.orEmpty().lowercase()
             val charset = Regex("charset=\"?([\\w-]+)").find(type)?.let { runCatching { charset(it.groupValues[1]) }.getOrNull() }
@@ -95,6 +131,8 @@ open class WebClient(private val context: Context) {
 
     private companion object {
         const val WIKI = "https://en.wikipedia.org/w/api.php"
+        const val TAVILY = "https://api.tavily.com/search"
+        const val MAX_PAGE_CHARS = 60_000
         const val GODOT = "https://docs.godotengine.org"
         val OTHER_LANGUAGES = listOf("/c_sharp/", "/cpp/", "/gdextension/", "/engine_details/", "/contributing/", "/about/")
         const val MAX_BYTES = 15 * 1024 * 1024

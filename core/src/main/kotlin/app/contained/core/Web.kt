@@ -47,7 +47,7 @@ object HtmlText {
     private fun inPre(node: Node) = generateSequence(node.parent()) { it.parent() }.any { it is Element && it.normalName() == "pre" }
 }
 
-enum class WebSource { WIKIPEDIA, GODOT_DOCS }
+enum class WebSource { WIKIPEDIA, GODOT_DOCS, WHOLE_WEB }
 
 data class WebQuery(val source: WebSource, val words: String)
 
@@ -57,10 +57,11 @@ object WebPlan {
         "You decide whether a message needs a web lookup before it is answered. Reply with exactly one line and nothing else."
 
     fun question(message: String, matchingFiles: List<String>): String = buildString {
-        append("Two places can be searched:\n")
-        append("WIKI is Wikipedia: facts about people, places, history, science, products and events.\n")
-        append("GODOT is the Godot game engine manual: GDScript, nodes, and engine classes and functions.\n\n")
-        append("Reply with one of these:\nWIKI: two to six search words\nGODOT: two to six search words\nNONE\n\n")
+        append("Three places can be searched:\n")
+        append("WIKI is Wikipedia: facts about people, places, history, science and things that rarely change.\n")
+        append("GODOT is the Godot game engine manual: GDScript, nodes, and engine classes and functions.\n")
+        append("WEB is the whole web: news, prices, scores, reviews, shops, how-to guides, other software, and anything recent.\n\n")
+        append("Reply with one of these:\nWIKI: two to six search words\nGODOT: two to six search words\nWEB: two to eight search words\nNONE\n\n")
         append("Reply NONE for small talk, writing tasks, opinions, sums, and anything about the user's own life, files ")
         append("or game code. Never include private details in the search words.\n\n")
         if (matchingFiles.isNotEmpty()) append("The user's own files that match: ${matchingFiles.joinToString()}\n\n")
@@ -68,10 +69,15 @@ object WebPlan {
     }
 
     fun parse(reply: String): WebQuery? {
-        val m = Regex("^\\W*(WIKI|GODOT)\\W*:\\s*(.+)$", RegexOption.IGNORE_CASE).find(reply.trim().lineSequence().first()) ?: return null
+        val m = Regex("^\\W*(WIKI|GODOT|WEB)\\W*:\\s*(.+)$", RegexOption.IGNORE_CASE).find(reply.trim().lineSequence().first()) ?: return null
         val words = m.groupValues[2].trim(' ', '"', '\'', '*', '`', '.', '<', '>').split(Regex("\\s+")).take(8).joinToString(" ")
         if (words.isEmpty()) return null
-        return WebQuery(if (m.groupValues[1].uppercase() == "WIKI") WebSource.WIKIPEDIA else WebSource.GODOT_DOCS, words)
+        val source = when (m.groupValues[1].uppercase()) {
+            "WIKI" -> WebSource.WIKIPEDIA
+            "GODOT" -> WebSource.GODOT_DOCS
+            else -> WebSource.WHOLE_WEB
+        }
+        return WebQuery(source, words)
     }
 
     private val learn = listOf(
@@ -88,7 +94,8 @@ object WebPlan {
 
     /** Topics that mention the engine are looked up in its manual as well. */
     fun sourcesFor(topic: String): Set<WebSource> =
-        if (Regex("godot|gdscript", RegexOption.IGNORE_CASE).containsMatchIn(topic)) WebSource.entries.toSet() else setOf(WebSource.WIKIPEDIA)
+        if (Regex("godot|gdscript", RegexOption.IGNORE_CASE).containsMatchIn(topic)) setOf(WebSource.GODOT_DOCS, WebSource.WHOLE_WEB)
+        else setOf(WebSource.WIKIPEDIA, WebSource.WHOLE_WEB)
 
     private val link = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 

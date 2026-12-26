@@ -31,6 +31,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -353,6 +354,7 @@ private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
 ) {
     var topic by rememberSaveable { mutableStateOf("") }
+    var anywhere by rememberSaveable { mutableStateOf(true) }
     var wiki by rememberSaveable { mutableStateOf(true) }
     var godot by rememberSaveable { mutableStateOf(false) }
     var link by rememberSaveable { mutableStateOf("") }
@@ -361,13 +363,14 @@ private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
     Text("The app saves up to five pages from each place you pick into ${vm.project.name}. If you're offline, the topic waits until the app is open with a connection.")
     OutlinedTextField(topic, { topic = it }, Modifier.fillMaxWidth(), label = { Text("Topic") }, singleLine = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(anywhere, { anywhere = !anywhere }, { Text("Whole web") })
         FilterChip(wiki, { wiki = !wiki }, { Text("Wikipedia") })
         FilterChip(godot, { godot = !godot }, { Text("Godot docs") })
     }
     Button({
-        vm.addTopic(topic, setOfNotNull(WebSource.WIKIPEDIA.takeIf { wiki }, WebSource.GODOT_DOCS.takeIf { godot }))
+        vm.addTopic(topic, setOfNotNull(WebSource.WHOLE_WEB.takeIf { anywhere }, WebSource.WIKIPEDIA.takeIf { wiki }, WebSource.GODOT_DOCS.takeIf { godot }))
         close()
-    }, enabled = topic.isNotBlank() && (wiki || godot)) { Text("Learn it") }
+    }, enabled = topic.isNotBlank() && (anywhere || wiki || godot)) { Text("Learn it") }
     HorizontalDivider()
     Text("Save one page", style = MaterialTheme.typography.titleLarge)
     OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
@@ -405,11 +408,16 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Use the web when online")
-            Text("Search words go to Wikipedia or the Godot docs, and links you give it are opened. What it finds is saved to the project.",
+            Text("Search words go to Tavily (a web search service), Wikipedia or the Godot docs, and links you give it are opened. What it finds is saved to the project.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(vm.useWeb, vm::changeUseWeb)
     }
+    var key by rememberSaveable { mutableStateOf(vm.searchKey) }
+    OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), label = { Text("Tavily key (optional)") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text("Web search works without one, up to a limit. A free key from tavily.com allows about 1,000 searches a month.") })
+    if (key.trim() != vm.searchKey) Button({ vm.changeSearchKey(key); key = key.trim() }) { Text("Save key") }
     OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("How the AI should behave in ${vm.project.name}") }, minLines = 3, maxLines = 8)
     Button({ vm.changeInstructions(draft); draft = vm.project.instructions; vm.notice = "Saved." }, enabled = draft != vm.project.instructions) { Text("Save") }
     HorizontalDivider()

@@ -128,6 +128,7 @@ class CoreTest {
     @Test fun readsTheModelsWebDecision() {
         assertEquals(WebQuery(WebSource.WIKIPEDIA, "height of Mackinac Bridge"), WebPlan.parse("WIKI: height of Mackinac Bridge\n"))
         assertEquals(WebQuery(WebSource.GODOT_DOCS, "CharacterBody3D move_and_slide"), WebPlan.parse("**GODOT**: \"CharacterBody3D move_and_slide\""))
+        assertEquals(WebQuery(WebSource.WHOLE_WEB, "S24 Ultra price"), WebPlan.parse("WEB: S24 Ultra price"))
         assertEquals(null, WebPlan.parse("NONE"))
         assertEquals(null, WebPlan.parse("I think no lookup is needed."))
         assertEquals(null, WebPlan.parse(""))
@@ -149,7 +150,7 @@ class CoreTest {
         assertEquals("the 1911 pistol", WebPlan.topicToLearn("add the 1911 pistol to your knowledge base"))
         assertEquals(null, WebPlan.topicToLearn("What did I learn about ballistics?"))
         assertEquals(null, WebPlan.topicToLearn("add a new pistol to the weapon database"))
-        assertEquals(setOf(WebSource.WIKIPEDIA), WebPlan.sourcesFor("ballistics"))
-        assertEquals(2, WebPlan.sourcesFor("Godot signals").size)
+        assertEquals(setOf(WebSource.WIKIPEDIA, WebSource.WHOLE_WEB), WebPlan.sourcesFor("ballistics"))
+        assertTrue(WebSource.GODOT_DOCS in WebPlan.sourcesFor("Godot signals"))
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import app.contained.core.UnreadableDocument
+import app.contained.core.WebQuery
 import app.contained.core.WebSource
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -92,12 +93,17 @@ class StorageTest {
 private class FakeWeb(context: Context) : WebClient(context) {
     var connected = true
     val asked = mutableListOf<String>()
+    val broken = mutableSetOf<String>()
+    var lastHeaders = emptyMap<String, String>()
     override fun online() = connected
-    override fun <T> request(url: String, read: (String, ByteArray, java.nio.charset.Charset) -> T): T {
+    override fun <T> request(url: String, send: String?, headers: Map<String, String>, read: (String, ByteArray, java.nio.charset.Charset) -> T): T {
         asked += url
+        lastHeaders = headers
+        if (url in broken) throw java.io.IOException("down")
         val (type, body) = when {
             "list=search" in url -> "application/json" to """{"query":{"search":[{"title":"External ballistics"}]}}"""
             "prop=extracts" in url -> "application/json" to """{"query":{"pages":[{"title":"External ballistics","extract":"Bullet drop is caused by gravity."}]}}"""
+            "tavily" in url -> "application/json" to """{"results":[{"title":"Wind drift","url":"https://www.example.com/wind","content":"short","raw_content":"Wind pushes the bullet sideways."},{"title":"Only a summary","url":"https://b.example/x","content":"A summary.","raw_content":null}]}"""
             "/_/api/v3/search" in url -> "application/json" to """{"results":[{"title":"C# signals","path":"/en/stable/tutorials/scripting/c_sharp/c_sharp_signals.html"},{"title":"Signals","path":"/en/stable/signals.html","domain":"https://docs.godotengine.org"}]}"""
             else -> "text/html; charset=utf-8" to "<title>Signals</title><main>Nodes emit signals to tell others that something happened.</main>"
         }
@@ -148,7 +154,7 @@ class ProjectsAndWebTest {
         val web = FakeWeb(app).apply { connected = false }
         app.web = web
         val vm = MainViewModel(app).apply { settle() }
-        vm.addTopic("Godot ballistics", WebSource.entries.toSet()); vm.settle()
+        vm.addTopic("Godot ballistics", setOf(WebSource.WIKIPEDIA, WebSource.GODOT_DOCS)); vm.settle()
         assertEquals(0, vm.docs.size)
         assertEquals(0L, app.projects.all().single().topics.single().learnedAt)
         web.connected = true
@@ -169,6 +175,17 @@ class ProjectsAndWebTest {
         vm.addLink("https://example.org/x"); vm.settle()
         assertEquals(0, web.asked.size)
         assertEquals(0, vm.docs.size)
+    }
+
+    @Test fun wholeWebSearchWorksWithAndWithoutAKey() {
+        val web = FakeWeb(app)
+        val found = web.find(WebQuery(WebSource.WHOLE_WEB, "wind drift"), 3)
+        assertEquals(listOf("Wind drift (example.com)", "Only a summary (b.example)"), found.map { it.name })
+        assertTrue("sideways" in found[0].text && "A summary." in found[1].text)
+        assertEquals(mapOf("X-Tavily-Access-Mode" to "keyless"), web.lastHeaders)
+        web.searchKey = " tvly-abc "
+        web.find(WebQuery(WebSource.WHOLE_WEB, "wind drift"), 3)
+        assertEquals(mapOf("Authorization" to "Bearer tvly-abc"), web.lastHeaders)
     }
 
     @Test fun savesALink() {
