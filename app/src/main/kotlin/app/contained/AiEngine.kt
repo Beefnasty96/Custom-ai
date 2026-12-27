@@ -2,6 +2,7 @@ package app.contained
 
 import android.content.Context
 import app.contained.core.Turn
+import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -12,6 +13,7 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -24,19 +26,50 @@ class AiEngine(private val context: Context) {
     @Volatile private var stopped = false
     @Volatile var backendName = ""; private set
 
-    /** Present only while the graphics chip is being tried. Finding it at start-up means that try crashed. */
+    private val settings = context.getSharedPreferences("settings", 0)
+
+    /**
+     * Off by default. Gemma 4 on Snapdragon graphics chips is known to garble its output:
+     * https://github.com/google-ai-edge/LiteRT-LM/issues/4749 and /3012. The main processor gets it right.
+     */
+    val useGpu: Boolean get() = settings.getBoolean("useGpu", false)
+
+    /** Present only while the graphics chip is being started. Finding it at start-up means that crashed the app. */
     private val gpuTrial = File(context.filesDir, "gpu-trial")
-    private val gpuFailed = File(context.filesDir, "gpu-failed")
 
-    init { if (gpuTrial.exists()) { gpuFailed.createNewFile(); gpuTrial.delete() } }
+    init {
+        if (gpuTrial.exists()) { settings.edit().putBoolean("useGpu", false).commit(); gpuTrial.delete() }
+        // Versions before 0.4 kept the engine's working files loose in the cache folder.
+        context.cacheDir.listFiles { f -> f.isFile }?.forEach { it.delete() }
+    }
 
-    fun retryGpu() { gpuFailed.delete() }
+    suspend fun changeUseGpu(on: Boolean) {
+        settings.edit().putBoolean("useGpu", on).apply()
+        unload()
+    }
 
     suspend fun reply(
         model: File, instructions: String, history: List<Turn>, message: String, image: File?,
         temperature: Double = 0.7, onText: (String) -> Unit,
     ) = mutex.withLock {
         stopped = false
+        var answered = false
+        val listen: (String) -> Unit = { answered = answered || it.isNotBlank(); onText(it) }
+        try {
+            generate(model, instructions, history, message, image, temperature, listen)
+        } catch (e: Exception) {
+            // Some graphics chips load the model and then fail on the first word.
+            if (e is CancellationException || stopped || answered || !useGpu) throw e
+            settings.edit().putBoolean("useGpu", false).apply()
+            release()
+            generate(model, instructions, history, message, image, temperature, listen)
+        }
+    }
+
+    private suspend fun generate(
+        model: File, instructions: String, history: List<Turn>, message: String, image: File?,
+        temperature: Double, onText: (String) -> Unit,
+    ) {
         val ready = load(model, vision = image != null)
         val config = ConversationConfig(
             systemInstruction = Contents.of(instructions),
@@ -78,10 +111,11 @@ class AiEngine(private val context: Context) {
         val key = "${model.path}:${model.length()}"
         engine?.let { if (loadedFor == "$key:vision" || (loadedFor == key && !vision)) return it }
         release()
-        val loaded = if (gpuFailed.exists()) start(model, Backend.CPU(), vision) else try {
+        val loaded = if (!useGpu) start(model, Backend.CPU(), vision) else try {
             gpuTrial.createNewFile()
             start(model, Backend.GPU(), vision)
         } catch (e: Exception) {
+            settings.edit().putBoolean("useGpu", false).apply()
             start(model, Backend.CPU(), vision)
         } finally {
             gpuTrial.delete()
@@ -92,9 +126,13 @@ class AiEngine(private val context: Context) {
     }
 
     private fun start(model: File, backend: Backend, vision: Boolean): Engine {
+        val gpu = backend is Backend.GPU
         val e = Engine(EngineConfig(
             modelPath = model.path, backend = backend, visionBackend = if (vision) backend else null,
-            maxNumTokens = CONTEXT_TOKENS, cacheDir = context.cacheDir.path,
+            maxNumTokens = CONTEXT_TOKENS, 
+            // The faster half-precision default is what garbles text, and its cache can't be shared.
+            activationDataType = if (gpu) ActivationDataType.FLOAT32 else null,
+            cacheDir = File(context.cacheDir, if (gpu) "engine-gpu32" else "engine-cpu").apply { mkdirs() }.path,
         ))
         try {
             e.initialize()
@@ -102,7 +140,7 @@ class AiEngine(private val context: Context) {
             runCatching { e.close() }
             throw t
         }
-        backendName = if (backend is Backend.GPU) "graphics chip" else "main processor"
+        backendName = if (gpu) "graphics chip" else "main processor"
         return e
     }
 

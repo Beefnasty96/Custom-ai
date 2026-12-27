@@ -424,6 +424,14 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     Text("Model", style = MaterialTheme.typography.titleMedium)
     Text(vm.modelName ?: "None yet")
     if (vm.backend.isNotEmpty()) Text("Running on the ${vm.backend}.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Use the graphics chip (experimental)")
+            Text("It can be faster, but on some phones, the S24 Ultra included, it can turn answers into nonsense. Switch it off if that happens.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(vm.useGpu, vm::changeUseGpu)
+    }
     ModelButtons(vm)
     HorizontalDivider()
     Text("The AI model, your chats and your library stay on this phone. With the web switched off, the app sends nothing.",

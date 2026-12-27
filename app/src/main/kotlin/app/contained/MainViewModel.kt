@@ -299,6 +299,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 draftReply = null
                 busy = false
+                if (useGpu && !engine.useGpu) {
+                    useGpu = false
+                    notice = "The graphics chip couldn't run this model, so the app went back to the main processor."
+                }
             }
         }
     }
@@ -399,7 +403,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 engine.unload()
-                engine.retryGpu()
                 modelDir.listFiles()?.filter { it != part }?.forEach { it.deleteRecursively() }
                 val target = File(modelDir, File(info.name).name)
                 if (!part.renameTo(target)) error("Couldn't save the model.")
@@ -412,6 +415,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 modelProgress = null
             }
         }
+    }
+
+    var useGpu by mutableStateOf(engine.useGpu); private set
+
+    fun changeUseGpu(on: Boolean) {
+        if (busy) { notice = "Wait for the answer to finish first."; return }
+        useGpu = on
+        contained.scope.launch { engine.changeUseGpu(on) }
     }
 
     fun changeUseLibrary(on: Boolean) { useLibrary = on; prefs.edit().putBoolean("useLibrary", on).apply() }
