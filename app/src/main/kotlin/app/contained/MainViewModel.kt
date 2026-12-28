@@ -227,7 +227,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun changeUseWeb(on: Boolean) { useWeb = on; prefs.edit().putBoolean("useWeb", on).apply() }
 
     val searchKey: String get() = web.searchKey
-    fun changeSearchKey(key: String) { web.searchKey = key; notice = "Saved." }
+    /** What Tavily said about the key when it was last checked. */
+    var keyStatus by mutableStateOf<String?>(null); private set
+
+    fun changeSearchKey(key: String) {
+        web.searchKey = key
+        keyStatus = null
+        if (searchKey.isEmpty()) notice = "Key removed. Web search works without one, up to a limit." else checkSearchKey()
+    }
+
+    fun checkSearchKey() {
+        keyStatus = "Checking the key with Tavily"
+        val key = searchKey
+        viewModelScope.launch(Dispatchers.IO) {
+            val found = try {
+                if (web.online()) web.checkKey() else "The key is saved, but you're offline, so it isn't checked yet."
+            } catch (e: SearchRefused) {
+                "Tavily didn't accept this key. Copy it again from tavily.com. It starts with tvly-."
+            } catch (e: Exception) {
+                Log.w(TAG, "key", e)
+                "The key is saved, but Tavily couldn't be reached to check it. Try again in a moment."
+            }
+            withContext(Dispatchers.Main) { if (key == searchKey) keyStatus = found }
+        }
+    }
 
     fun addShared(title: String, text: String) {
         if (!WebPlan.isJustALink(text)) return addNote(title, text)
@@ -266,9 +289,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             waiting.map { topic ->
                 val pages = mutableListOf<Found>()
                 var failed = false
+                var refused: String? = null
                 for (source in topic.sources) {
                     try { pages += web.find(WebQuery(source, topic.name), PAGES_PER_TOPIC) }
-                    catch (e: Exception) { Log.w(TAG, "topic", e); failed = true }
+                    catch (e: Exception) { Log.w(TAG, "topic", e); failed = true; if (e is SearchRefused) refused = e.message }
                 }
                 shared.addFound(pages.map { it.trimmed(topic.name, TOPIC_CHARS) })
                 // An empty search counts as done, or the app would ask again every time it opens.
@@ -277,11 +301,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         change(p.copy(topics = p.topics.map { if (it == topic) it.copy(learnedAt = now()) else it }))
                     }
                 }
-                when {
+                val result = when {
                     pages.isNotEmpty() -> "Learned ${pages.size} page${if (pages.size == 1) "" else "s"} on ${topic.name}."
+                    refused != null -> "${topic.name} is waiting."
                     failed -> "Couldn't reach the web for ${topic.name}. The app will try again."
                     else -> "Nothing found on ${topic.name}."
                 }
+                listOfNotNull(result, refused).joinToString(" ")
             }.joinToString(" ")
         }
     }
@@ -310,6 +336,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val other = if (query.source == WebSource.WHOLE_WEB) WebSource.WIKIPEDIA else WebSource.WHOLE_WEB
                     val second = try { web.find(query.copy(source = other), PAGES_PER_QUESTION) } catch (_: IOException) { emptyList() }
                     if (second.isEmpty() && e.message != "Nothing found") throw e
+                    if (e is SearchRefused) report("${e.message} This answer used Wikipedia instead.", e)
                     second
                 }
             }

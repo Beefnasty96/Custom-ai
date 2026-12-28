@@ -23,6 +23,9 @@ data class Found(val name: String, val url: String, val body: String, val whole:
     fun trimmed(about: String, limit: Int) = if (whole) this else copy(body = Condenser.trim(body, about, limit))
 }
 
+/** Tavily turned the search down because of the key or its limit, which only the user can fix. */
+class SearchRefused(message: String) : UnreadableDocument(message)
+
 /** The app's only door to the internet. Everything here blocks, so call it off the main thread. */
 open class WebClient(private val context: Context) {
     /** Optional. Tavily answers without a key at a lower limit. Kept on the phone and sent only to Tavily. */
@@ -74,6 +77,15 @@ open class WebClient(private val context: Context) {
         }
     }
 
+    /** Asks Tavily about the saved key, without searching. Throws [SearchRefused] when it isn't accepted. */
+    fun checkKey(): String {
+        val answer = JSONObject(request(TAVILY_USAGE, headers = mapOf("Authorization" to "Bearer $searchKey")) { _, bytes, charset -> String(bytes, charset) })
+        val (used, limit) = listOf("key" to ("usage" to "limit"), "account" to ("plan_usage" to "plan_limit")).firstNotNullOfOrNull { (part, names) ->
+            answer.optJSONObject(part)?.takeIf { it.optLong(names.second) > 0 }?.let { it.optLong(names.first) to it.optLong(names.second) }
+        } ?: return "Tavily accepted this key."
+        return "Tavily accepted this key. %,d of %,d credits are used for this month.".format(used, limit)
+    }
+
     private fun wholeWeb(words: String, limit: Int): List<Found> {
         val body = JSONObject().put("query", words).put("max_results", limit).put("include_raw_content", "text")
         val access = if (searchKey.isEmpty()) "X-Tavily-Access-Mode" to "keyless" else "Authorization" to "Bearer $searchKey"
@@ -114,16 +126,16 @@ open class WebClient(private val context: Context) {
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.8 (Android offline assistant)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.9 (Android offline assistant)")
             headers.forEach(connection::setRequestProperty)
             if (send != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(send.toByteArray()) }
             }
-            if (url == TAVILY) when (connection.responseCode) {
-                401, 403 -> throw UnreadableDocument("The web search key wasn't accepted. Check it in Settings.")
-                429, 432, 433 -> throw UnreadableDocument("The free web search limit is used up for now. A free key in Settings raises it.")
+            if (url == TAVILY || url == TAVILY_USAGE) when (connection.responseCode) {
+                401, 403 -> throw SearchRefused("Tavily didn't accept your web search key. Check it in Settings.")
+                429, 432, 433 -> if (url == TAVILY) throw SearchRefused(if (searchKey.isEmpty()) "The free web search limit is used up for now. A free key in Settings raises it." else "Your Tavily key is over its limit for now.")
             }
             if (connection.responseCode !in 200..299) throw IOException("HTTP ${connection.responseCode} from $url")
             val type = connection.contentType.orEmpty().lowercase()
@@ -138,6 +150,7 @@ open class WebClient(private val context: Context) {
     private companion object {
         const val WIKI = "https://en.wikipedia.org/w/api.php"
         const val TAVILY = "https://api.tavily.com/search"
+        const val TAVILY_USAGE = "https://api.tavily.com/usage"
         const val MAX_PAGE_CHARS = 60_000
         const val GODOT = "https://docs.godotengine.org"
         val OTHER_LANGUAGES = listOf("/c_sharp/", "/cpp/", "/gdextension/", "/engine_details/", "/contributing/", "/about/")

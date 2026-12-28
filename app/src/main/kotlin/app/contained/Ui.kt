@@ -550,7 +550,7 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Use the web when online")
-            Text("Search words go to Tavily (a web search service), Wikipedia or the Godot docs, and links you give it are opened. What it finds is saved to the project.",
+            Text("Search words go to Tavily (a web search service), Wikipedia or the Godot docs, and links you give it are opened. What it finds is saved to your library.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(vm.useWeb, vm::changeUseWeb)
@@ -558,8 +558,9 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     var key by rememberSaveable { mutableStateOf(vm.searchKey) }
     OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), label = { Text("Tavily key (optional)") }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        supportingText = { Text("Web search works without one, up to a limit. A free key from tavily.com allows about 1,000 searches a month.") })
-    if (key.trim() != vm.searchKey) Button({ vm.changeSearchKey(key); key = key.trim() }) { Text("Save key") }
+        supportingText = { Text(vm.keyStatus ?: "Web search works without one, up to a limit. A free key from tavily.com allows about 1,000 searches a month.") })
+    if (key.trim() != vm.searchKey) Button({ vm.changeSearchKey(key); key = key.trim() }) { Text(if (key.isBlank()) "Remove key" else "Save and check key") }
+    else if (key.isNotBlank()) OutlinedButton(vm::checkSearchKey) { Text("Check key") }
     OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("How the AI should behave in ${vm.project.name}") }, minLines = 3, maxLines = 8)
     Button({ vm.changeInstructions(draft); draft = vm.project.instructions; vm.notice = "Saved." }, enabled = draft != vm.project.instructions) { Text("Save") }
     HorizontalDivider()

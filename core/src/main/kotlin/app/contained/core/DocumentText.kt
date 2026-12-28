@@ -11,7 +11,7 @@ import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
 
-class UnreadableDocument(message: String) : Exception(message)
+open class UnreadableDocument(message: String) : Exception(message)
 
 /** Reads text out of plain-text files and Word documents. PDFs are handled in the app module. */
 object DocumentText {

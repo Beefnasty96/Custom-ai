@@ -92,6 +92,7 @@ class StorageTest {
 /** Answers from memory, in the shapes that Wikipedia and Read the Docs use. */
 private class FakeWeb(context: Context) : WebClient(context) {
     var connected = true
+    var refuseSearch = false
     val asked = mutableListOf<String>()
     val broken = mutableSetOf<String>()
     var lastHeaders = emptyMap<String, String>()
@@ -99,10 +100,12 @@ private class FakeWeb(context: Context) : WebClient(context) {
     override fun <T> request(url: String, send: String?, headers: Map<String, String>, read: (String, ByteArray, java.nio.charset.Charset) -> T): T {
         asked += url
         lastHeaders = headers
+        if (refuseSearch && "tavily" in url) throw SearchRefused("Tavily didn't accept your web search key.")
         if (url in broken) throw java.io.IOException("down")
         val (type, body) = when {
             "list=search" in url -> "application/json" to """{"query":{"search":[{"title":"External ballistics"}]}}"""
             "prop=extracts" in url -> "application/json" to """{"query":{"pages":[{"title":"External ballistics","extract":"Bullet drop is caused by gravity."}]}}"""
+            "tavily.com/usage" in url -> "application/json" to """{"key":{"usage":150,"limit":null},"account":{"plan_usage":1500,"plan_limit":15000}}"""
             "tavily" in url -> "application/json" to """{"results":[{"title":"Wind drift","url":"https://www.example.com/wind","content":"short","raw_content":"Wind pushes the bullet sideways."},{"title":"Only a summary","url":"https://b.example/x","content":"A summary.","raw_content":null}]}"""
             "/_/api/v3/search" in url -> "application/json" to """{"results":[{"title":"C# signals","path":"/en/stable/tutorials/scripting/c_sharp/c_sharp_signals.html"},{"title":"Signals","path":"/en/stable/signals.html","domain":"https://docs.godotengine.org"}]}"""
             else -> "text/html; charset=utf-8" to "<title>Signals</title><main>Nodes emit signals to tell others that something happened.</main>"
@@ -188,6 +191,29 @@ class ProjectsAndWebTest {
         web.searchKey = " tvly-abc "
         web.find(WebQuery(WebSource.WHOLE_WEB, "wind drift"), 3)
         assertEquals(mapOf("Authorization" to "Bearer tvly-abc"), web.lastHeaders)
+    }
+
+    @Test fun aSavedKeyIsCheckedAndABadOneIsReported() {
+        val web = FakeWeb(app)
+        app.web = web
+        val vm = MainViewModel(app).apply { settle() }
+        fun status(): String? {
+            val end = System.currentTimeMillis() + 10_000
+            do { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+            while (vm.keyStatus == "Checking the key with Tavily" && System.currentTimeMillis() < end)
+            return vm.keyStatus
+        }
+        vm.changeSearchKey(" tvly-abc ")
+        assertEquals("Tavily accepted this key. 1,500 of 15,000 credits are used for this month.", status())
+        assertEquals(mapOf("Authorization" to "Bearer tvly-abc"), web.lastHeaders)
+        web.refuseSearch = true
+        vm.checkSearchKey()
+        assertTrue(status()!!.startsWith("Tavily didn't accept this key."))
+        vm.addTopic("wind", setOf(WebSource.WIKIPEDIA, WebSource.WHOLE_WEB)); vm.settle()
+        assertEquals("Learned 1 page on wind. Tavily didn't accept your web search key.", vm.notice)
+        web.connected = false
+        vm.checkSearchKey()
+        assertTrue("offline" in status()!!)
     }
 
     @Test fun savesALink() {
