@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import app.contained.core.Condenser
 import app.contained.core.HtmlText
 import app.contained.core.UnreadableDocument
 import app.contained.core.WebPage
@@ -14,8 +15,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import org.json.JSONObject
 
-/** A page ready for the library. Its name says where it came from, and its first line holds the address. */
-data class Found(val name: String, val text: String)
+/** A page ready for the library. Its name says where it came from. A [whole] one has to stay word for word. */
+data class Found(val name: String, val url: String, val body: String, val whole: Boolean = false) {
+    val text get() = Condenser.page(url, body, whole)
+
+    /** Without menus and notices, and no longer than [limit]. The parts closest to [about] stay. Manuals are kept as they are. */
+    fun trimmed(about: String, limit: Int) = if (whole) this else copy(body = Condenser.trim(body, about, limit))
+}
 
 /** The app's only door to the internet. Everything here blocks, so call it off the main thread. */
 open class WebClient(private val context: Context) {
@@ -64,7 +70,7 @@ open class WebClient(private val context: Context) {
             .filter { hit -> wantsOther || OTHER_LANGUAGES.none { it in hit.getString("path") } }
         return results.take(limit).map {
             val url = GODOT + it.getString("path")
-            found(it.getString("title"), "Godot docs", url, download(url, if (wantsOther) null else ".highlight-csharp").text)
+            found(it.getString("title"), "Godot docs", url, download(url, if (wantsOther) null else ".highlight-csharp").text).copy(whole = true)
         }
     }
 
@@ -85,7 +91,7 @@ open class WebClient(private val context: Context) {
 
     private fun found(title: String, from: String, url: String, text: String): Found {
         if (text.isBlank()) throw UnreadableDocument("No readable text at $url.")
-        return Found("${title.take(100)} ($from)", "Source: $url\n\n$text")
+        return Found("${title.take(100)} ($from)", url, text)
     }
 
     private fun download(url: String, skip: String? = null): WebPage = request(url) { type, bytes, charset ->
@@ -108,7 +114,7 @@ open class WebClient(private val context: Context) {
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.7 (Android offline assistant)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.8 (Android offline assistant)")
             headers.forEach(connection::setRequestProperty)
             if (send != null) {
                 connection.doOutput = true

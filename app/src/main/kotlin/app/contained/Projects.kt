@@ -13,7 +13,7 @@ data class Topic(val name: String, val sources: Set<WebSource>, val learnedAt: L
 
 data class Project(val id: String, val name: String, val instructions: String, val topics: List<Topic> = emptyList())
 
-/** Each project has its own folder with its own library and chats, so nothing is shared between them. */
+/** Each project has its own folder with its own library and chats. Next to them is one library that every project searches. */
 class ProjectStore(private val context: Context) {
     private val root = File(context.filesDir, "projects")
     private val listing = File(root, "projects.json")
@@ -37,6 +37,7 @@ class ProjectStore(private val context: Context) {
         }))
     }).toString())
 
+    val shared by lazy { LibraryStore(context, File(context.filesDir, "shared-library")) }
     fun library(p: Project) = LibraryStore(context, File(folder(p), "library"))
     fun chats(p: Project) = ChatStore(File(folder(p), "chats"))
     fun pictures(p: Project) = PictureStore(File(folder(p), "pictures"))

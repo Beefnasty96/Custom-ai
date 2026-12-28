@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import app.contained.core.CodeChunker
+import app.contained.core.Condenser
 import app.contained.core.DocumentText
 import app.contained.core.Passage
 import app.contained.core.SearchIndex
@@ -13,6 +15,7 @@ import app.contained.core.UnreadableDocument
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -53,7 +56,14 @@ fun Context.fileInfo(uri: Uri): FileInfo {
     return FileInfo(uri.lastPathSegment ?: "file", -1)
 }
 
-data class LibraryDoc(val id: String, val name: String, val chars: Int, val addedAt: Long)
+/**
+ * [waiting] is true for a web page that the AI hasn't condensed yet. [file] and [fileSize] say which file in the user's folder holds a
+ * copy, or are empty when none does. A size of -1 means the text here is newer than that file.
+ */
+data class LibraryDoc(
+    val id: String, val name: String, val chars: Int, val addedAt: Long,
+    val waiting: Boolean = false, val file: String = "", val fileSize: Long = 0,
+)
 
 /** The knowledge library: one text file per document plus a small index file. Call off the main thread. */
 class LibraryStore(private val context: Context, private val dir: File) {
@@ -64,10 +74,18 @@ class LibraryStore(private val context: Context, private val dir: File) {
 
     @Volatile var docs: List<LibraryDoc> = emptyList(); private set
     @Volatile var index = SearchIndex(emptyList()); private set
+    @Volatile var passages: List<Passage> = emptyList(); private set
+    private val cut = HashMap<String, List<Passage>>()
+
+    /** Set for the library that is copied to a folder the user picked. */
+    @Volatile var folder: LibraryFolder? = null; private set
+    /** True when the last try at reaching [folder] didn't work. */
+    @Volatile var folderLost = false; private set
 
     @Synchronized fun load() {
         docs = if (!listing.exists()) emptyList() else JSONArray(listing.readText()).objects().map {
-            LibraryDoc(it.getString("id"), it.getString("name"), it.getInt("chars"), it.getLong("addedAt"))
+            LibraryDoc(it.getString("id"), it.getString("name"), it.getInt("chars"), it.getLong("addedAt"),
+                it.optBoolean("waiting"), it.optString("file"), it.optLong("fileSize"))
         }.filter { textFile(it.id).exists() }
         rebuild()
     }
@@ -99,9 +117,105 @@ class LibraryStore(private val context: Context, private val dir: File) {
     }
 
     @Synchronized fun remove(id: String) {
-        docs = docs.filter { it.id != id }
+        val doc = docs.firstOrNull { it.id == id } ?: return
+        docs = docs - doc
+        inFolder { there, files -> files[doc.file]?.let(there::delete) }
         save()
         textFile(id).delete()
+    }
+
+    /** Puts new text in place of a document's old one. Does nothing if it was removed or changed in the meantime. */
+    @Synchronized fun replace(doc: LibraryDoc, text: String) {
+        val now = docs.firstOrNull { it.id == doc.id } ?: return
+        textFile(doc.id).writeSafely(text)
+        cut.remove(doc.id)
+        docs = docs.map { if (it.id == doc.id) now.copy(chars = text.length, waiting = Condenser.wants(text), fileSize = -1) else it }
+        listingOnly()
+        copyOut()
+        save()
+    }
+
+    /** Moves everything to [other]. */
+    fun moveTo(other: LibraryStore): Int {
+        val texts = docs.associate { it.name to text(it.id) }
+        if (texts.isEmpty()) return 0
+        other.addAll(texts)
+        clear()
+        return texts.size
+    }
+
+    @Synchronized private fun clear() {
+        val old = docs
+        docs = emptyList()
+        save()
+        old.forEach { textFile(it.id).delete() }
+    }
+
+    /**
+     * Starts keeping a copy of every document in [chosen], and takes in what is there already, such as a library from before the app was
+     * reinstalled. Files are never deleted here, and a file missing from the folder is written again. Returns how many were taken in.
+     */
+    @Synchronized fun connect(chosen: LibraryFolder?): Int {
+        if (chosen?.tree != folder?.tree) docs = docs.map { it.copy(file = "", fileSize = 0) }
+        folder = chosen
+        folderLost = false
+        val taken = takeIn()
+        copyOut()
+        save()
+        return taken
+    }
+
+    private fun takeIn(): Int {
+        var taken = 0
+        inFolder { there, files ->
+            val known = docs.associateBy { it.file }
+            val mine = docs.associateBy { it.name }
+            for (entry in files.values) {
+                if (!LibraryFolder.isText(entry.name)) continue
+                val before = known[entry.name]
+                if (before != null && (before.fileSize < 0 || entry.size < 0 || before.fileSize == entry.size)) continue
+                val name = before?.name ?: LibraryFolder.documentName(entry.name)
+                val bytes = there.read(entry)
+                val text = try { DocumentText.plain(bytes) } catch (_: UnreadableDocument) { continue }
+                if (text.isBlank()) continue
+                // The same page can be on both sides when a folder is picked for the first time. The newer copy, the app's, stays.
+                val twin = before ?: mine[name]
+                if (before == null && twin != null) {
+                    docs = docs.map { d -> if (d.id == twin.id) d.copy(file = entry.name, fileSize = -1) else d }
+                    continue
+                }
+                val doc = LibraryDoc(before?.id ?: UUID.randomUUID().toString(), name, text.length, System.currentTimeMillis(),
+                    Condenser.wants(text), entry.name, entry.size)
+                textFile(doc.id).writeSafely(text)
+                cut.remove(doc.id)
+                docs = listOf(doc) + docs.filter { d -> d.id != doc.id }
+                taken++
+            }
+            docs = docs.map { d -> if (d.file in files) d else d.copy(file = "", fileSize = 0) }
+        }
+        return taken
+    }
+
+    /** Writes every document that the folder doesn't have in its present form. */
+    private fun copyOut() = inFolder { there, files ->
+        for (doc in docs) {
+            if (doc.file.isNotEmpty() && doc.fileSize >= 0) continue
+            val bytes = text(doc.id).toByteArray()
+            val file = there.write(LibraryFolder.fileName(doc.name), bytes, files[doc.file])
+            docs = docs.map { d -> if (d.id == doc.id) d.copy(file = file, fileSize = bytes.size.toLong()) else d }
+        }
+    }
+
+    /** The phone's own copy is what the app works from, so a folder that can't be reached never stops anything. */
+    private fun inFolder(work: (LibraryFolder, Map<String, LibraryFolder.Entry>) -> Unit) {
+        val there = folder ?: return
+        try {
+            work(there, there.entries().associateBy { it.name })
+            folderLost = false
+        } catch (e: IOException) {
+            Log.w("Contained", "library folder", e)
+            folderLost = true
+        }
     }
 
     fun text(id: String): String = textFile(id).readText()
@@ -137,13 +251,16 @@ class LibraryStore(private val context: Context, private val dir: File) {
         return found.size
     }
 
-    @Synchronized private fun addAll(texts: Map<String, String>) {
+    @Synchronized internal fun addAll(texts: Map<String, String>) {
         val old = docs.filter { it.name in texts }
         val added = texts.map { (name, text) ->
-            LibraryDoc(UUID.randomUUID().toString(), name, text.length, System.currentTimeMillis())
+            val before = old.firstOrNull { it.name == name }
+            LibraryDoc(UUID.randomUUID().toString(), name, text.length, System.currentTimeMillis(), Condenser.wants(text), before?.file.orEmpty(), -1)
                 .also { textFile(it.id).writeSafely(text) }
         }
         docs = added + (docs - old.toSet())
+        listingOnly()
+        copyOut()
         save()
         old.forEach { textFile(it.id).delete() }
     }
@@ -156,14 +273,19 @@ class LibraryStore(private val context: Context, private val dir: File) {
     private fun listingOnly() = listing.writeSafely(
         JSONArray(docs.map {
             JSONObject().put("id", it.id).put("name", it.name).put("chars", it.chars).put("addedAt", it.addedAt)
+                .put("waiting", it.waiting).put("file", it.file).put("fileSize", it.fileSize)
         }).toString(),
     )
 
     private fun rebuild() {
-        index = SearchIndex(docs.flatMap { d ->
-            val text = text(d.id)
-            (if (CodeChunker.handles(d.name)) CodeChunker.split(text) else chunker.split(text)).mapIndexed { i, t -> Passage(d.id, d.name, i, t) }
-        })
+        cut.keys.retainAll(docs.map { it.id }.toSet())
+        passages = docs.flatMap { d ->
+            cut.getOrPut(d.id) {
+                val text = text(d.id)
+                (if (CodeChunker.handles(d.name)) CodeChunker.split(text) else chunker.split(text)).mapIndexed { i, t -> Passage(d.id, d.name, i, t) }
+            }
+        }
+        index = SearchIndex(passages)
     }
 
     private fun textFile(id: String) = File(dir, "$id.txt")

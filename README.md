@@ -1,8 +1,10 @@
 # Contained
 
-An Android app that runs an open AI model on the phone, with or without a connection. Each project has its own chats and its own library of files, notes and code that the model searches when it answers.
+An Android app that runs an open AI model on the phone, with or without a connection. It searches a library of files, notes, code and web pages when it answers. One library is shared by every project and kept for good, and a project can also have files of its own.
 
-When the phone is online, the app can search the whole web through [Tavily](https://tavily.com), look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to the project's library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
+Pick a folder on the phone under **Library** and the shared library is also kept there as plain text files, which stay if the app is removed. Pages from the web are trimmed when they are saved. While the app is open and idle, the model condenses the longer ones into notes, one fact to a line, with a link to the original. Manuals, code, tables and your own files are kept word for word.
+
+When the phone is online, the app can search the whole web through [Tavily](https://tavily.com), look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to its library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
 
 **Create** makes pictures and short videos from a description, offline. Pictures use Bonsai Image 4B, a one-time 4.3 GB download, and 2.5 GB more for the larger size. Videos use LTX-Video on the phone's AI chip: 1 second is a 5.5 GB download, and 5 seconds is 2.7 GB more. They are 512 × 320. They have no sound, and only work on phones with the Snapdragon 8 Gen 2 (SM8550), such as the Galaxy S23 Ultra. Pictures and videos are machine generated; say so when you share them.
 

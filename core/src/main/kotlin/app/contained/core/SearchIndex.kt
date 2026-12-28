@@ -2,7 +2,16 @@ package app.contained.core
 
 import kotlin.math.ln
 
-data class Passage(val docId: String, val docName: String, val position: Int, val text: String)
+data class Passage(val docId: String, val docName: String, val position: Int, val text: String) {
+    /** Each search term and how often it counts. Kept, so that adding one document doesn't mean reading them all again. */
+    internal val terms: Map<String, Int> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        // The file name counts in every passage, so "what does my lease say" finds lease.pdf. It and a
+        // code passage's first line, usually the function's name, say most about what a passage is.
+        val name = Terms.of(docName.substringAfterLast('/').substringBeforeLast('.'))
+        val heading = if (CodeChunker.handles(docName)) Terms.of(text.lineSequence().first().take(120)) else emptyList()
+        (name + name + heading + heading + Terms.of(text)).groupingBy { it }.eachCount()
+    }
+}
 
 data class Hit(val passage: Passage, val score: Double)
 
@@ -60,13 +69,8 @@ class SearchIndex(private val passages: List<Passage>) {
 
     init {
         passages.forEachIndexed { i, p ->
-            // The file name counts in every passage, so "what does my lease say" finds lease.pdf. It and a
-            // code passage's first line, usually the function's name, say most about what a passage is.
-            val name = Terms.of(p.docName.substringAfterLast('/').substringBeforeLast('.'))
-            val heading = if (CodeChunker.handles(p.docName)) Terms.of(p.text.lineSequence().first().take(120)) else emptyList()
-            val terms = name + name + heading + heading + Terms.of(p.text)
-            lengths[i] = terms.size
-            terms.groupingBy { it }.eachCount().forEach { (term, n) ->
+            lengths[i] = p.terms.values.sum()
+            p.terms.forEach { (term, n) ->
                 postings.getOrPut(term) { mutableListOf() }.add(intArrayOf(i, n))
             }
         }

@@ -130,6 +130,7 @@ class ProjectsAndWebTest {
         ChatStore(File(app.filesDir, "chats")).save(Chat("one", listOf(ChatMessage(true, "Hi")), 5))
         app.getSharedPreferences("settings", 0).edit().putString("instructions", "Be brief.").commit()
         val vm = MainViewModel(app).apply { settle() }
+        vm.showEverywhere(false)
         assertEquals(listOf("lease.pdf"), vm.docs.map { it.name })
         assertEquals(listOf("one"), vm.chats.map { it.id })
         assertEquals("Be brief.", vm.project.instructions)
@@ -139,6 +140,7 @@ class ProjectsAndWebTest {
     @Test fun projectsKeepTheirThingsApart() {
         app.web = FakeWeb(app).apply { connected = false }
         val vm = MainViewModel(app).apply { settle() }
+        vm.showEverywhere(false)
         vm.addNote("home", "Boiler notes"); vm.settle()
         vm.createProject("Loot Shoot"); vm.settle()
         assertEquals(0, vm.docs.size)
@@ -229,6 +231,7 @@ class UiTest {
                 it, Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_SUBJECT, "Shared").putExtra(Intent.EXTRA_TEXT, "From another app"))
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Shared").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Choose a folder").assertExists()
         shot("library")
         rule.onNodeWithText("Learn from the web").performClick()
         rule.onNodeWithText("Learn it").assertExists()

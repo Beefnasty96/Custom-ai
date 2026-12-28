@@ -14,8 +14,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.contained.core.Condenser
 import app.contained.core.PictureRequest
 import app.contained.core.PromptBuilder
+import app.contained.core.SearchIndex
 import app.contained.core.Turn
 import app.contained.core.UnreadableDocument
 import app.contained.core.VideoNotes
@@ -38,9 +40,11 @@ import kotlin.random.Random
 import org.json.JSONException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,6 +59,7 @@ class ContainedApp : Application() {
     val pictureMaker by lazy { PictureMaker(this, pictureModel) }
     /** Set by tests, which have no model to watch with. */
     var watcher: Watcher? = null
+    var condenser: (suspend (question: String) -> String)? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val saving = Dispatchers.IO.limitedParallelism(1)
@@ -76,10 +81,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var projects by mutableStateOf(store.all()); private set
     var project by mutableStateOf(projects.firstOrNull { it.id == prefs.getString("project", null) } ?: projects.first()); private set
     private var library = store.library(project)
+    private val shared = store.shared
     private var chatStore = store.chats(project)
     private var pictureStore = store.pictures(project)
 
-    var docs by mutableStateOf<List<LibraryDoc>>(emptyList()); private set
+    /** Whether the Library tab shows, and adds to, the library that every project uses. */
+    var everywhere by mutableStateOf(prefs.getBoolean("everywhere", true)); private set
+    var sharedDocs by mutableStateOf<List<LibraryDoc>>(emptyList()); private set
+    var projectDocs by mutableStateOf<List<LibraryDoc>>(emptyList()); private set
+    val docs get() = if (everywhere) sharedDocs else projectDocs
+    var folder by mutableStateOf<String?>(null); private set
+    var folderLost by mutableStateOf(false); private set
+    /** The page being condensed while nothing else is going on. */
+    var condensing by mutableStateOf<String?>(null); private set
+    private var condenseJob: Job? = null
+    @Volatile private var holdCondensing = false
+    private val target get() = if (everywhere) shared else library
+    private val targetName get() = if (everywhere) "the library for every project" else project.name
     var chats by mutableStateOf<List<Chat>>(emptyList()); private set
     var chat by mutableStateOf(newChatValue()); private set
     var draftReply by mutableStateOf<String?>(null); private set
@@ -105,6 +123,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch(Dispatchers.IO) { modelDir.listFiles { f -> f.extension == "part" }?.forEach { it.delete() } }
         load(project)
+    }
+
+    /** Everything a question in this project can draw on. */
+    private var searched: Pair<Pair<List<*>, List<*>>, SearchIndex>? = null
+    private fun search(): SearchIndex {
+        val from = library.passages to shared.passages
+        searched?.let { (had, index) -> if (had.first === from.first && had.second === from.second) return index }
+        return SearchIndex(from.first + from.second).also { searched = from to it }
+    }
+
+    private fun showDocs() {
+        projectDocs = library.docs
+        sharedDocs = shared.docs
+        folder = shared.folder?.label
+        folderLost = shared.folderLost
     }
 
     // Projects
@@ -151,22 +184,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val newPictures = store.pictures(p)
         pictureStore = newPictures
         pictures = emptyList()
-        docs = emptyList()
+        projectDocs = emptyList()
         chats = emptyList()
         chat = newChatValue()
         working = "Opening ${p.name}"
         viewModelScope.launch(Dispatchers.IO) {
             try { newLibrary.load() } catch (e: Exception) { report("Couldn't open the library.", e) }
+            try { openShared() } catch (e: Exception) { report("Couldn't open the library for every project.", e) }
             val saved = newChats.all()
             val made = newPictures.all()
             withContext(Dispatchers.Main) {
                 pictures = made
-                docs = newLibrary.docs
+                showDocs()
                 chats = saved
                 working = null
                 learnWaitingTopics()
+                condenseSoon()
             }
         }
+    }
+
+    private var sharedOpen = false
+    private fun openShared() {
+        if (sharedOpen) return
+        shared.load()
+        sharedOpen = true
+        prefs.getString("folder", null)?.let { shared.connect(LibraryFolder(getApplication(), Uri.parse(it))) }
     }
 
     private fun change(p: Project) {
@@ -197,8 +240,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!useWeb) throw UnreadableDocument("Web is switched off in Settings, so the link wasn't saved.")
             if (!web.online()) throw UnreadableDocument("You're offline, so the link wasn't saved. Try again when you're connected.")
             val page = web.page(link)
-            library.addFound(listOf(page))
-            "Saved ${page.name} to ${project.name}."
+            // Chosen by the user, so none of it is cut for length.
+            target.addFound(listOf(page.trimmed(page.name, Int.MAX_VALUE)))
+            "Saved ${page.name} to $targetName."
         }
     }
 
@@ -226,7 +270,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     try { pages += web.find(WebQuery(source, topic.name), PAGES_PER_TOPIC) }
                     catch (e: Exception) { Log.w(TAG, "topic", e); failed = true }
                 }
-                library.addFound(pages)
+                shared.addFound(pages.map { it.trimmed(topic.name, TOPIC_CHARS) })
                 // An empty search counts as done, or the app would ask again every time it opens.
                 if (pages.isNotEmpty() || !failed) withContext(Dispatchers.Main) {
                     projects.firstOrNull { it.id == home }?.let { p ->
@@ -252,7 +296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 links.map(web::page)
             } else {
                 phase = "Deciding whether to look online"
-                val files = library.index.search(question, 5).map { it.passage.docName }.distinct()
+                val files = search().search(question, 5).map { it.passage.docName }.distinct()
                 var decision = ""
                 engine.reply(model, WebPlan.INSTRUCTIONS, emptyList(), WebPlan.question(question, files), emptyList(), 0.1) { decision = it }
                 val query = WebPlan.parse(decision)
@@ -269,7 +313,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     second
                 }
             }
-            return library.addFound(pages)
+            // A page that is only here for this question keeps the parts about it. A link the user gave stays complete.
+            return shared.addFound(pages.map { it.trimmed(question, if (links.isEmpty()) QUESTION_CHARS else Int.MAX_VALUE) })
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -291,7 +336,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (working != null) { notice = "Wait for the current work to finish first."; return }
         WebPlan.topicToLearn(text)?.let { topic ->
             val asked = chat.copy(messages = chat.messages + ChatMessage(true, text) +
-                ChatMessage(false, "I'll read up on $topic and save it to ${project.name}. You can see it under Library."), updatedAt = now())
+                ChatMessage(false, "I'll read up on $topic and keep it in the library that every project uses. You can see it under Library."), updatedAt = now())
             keepChat(asked)
             addTopic(topic, WebPlan.sourcesFor(topic))
             return
@@ -310,18 +355,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var sources = emptyList<String>()
             try {
                 withContext(Dispatchers.Default) {
+                    pauseCondensing()
                     val fresh = if (image == null) lookUp(model, text) else emptySet()
                     if (stopAsked) return@withContext
                     phase = ""
                     val query = PromptBuilder.searchQuery(text, history)
-                    val fromWeb = if (fresh.isEmpty()) emptyList() else library.index.search(query, 4, fresh)
-                    val known = if (useLibrary) library.index.search(query, 8) else emptyList()
+                    val fromWeb = if (fresh.isEmpty()) emptyList() else search().search(query, 4, fresh)
+                    val known = if (useLibrary) search().search(query, 8) else emptyList()
                     val hits = PromptBuilder.withinBudget((fromWeb + known).distinctBy { it.passage })
                     sources = hits.map { it.passage.docName }.distinct()
                     engine.reply(model, project.instructions, PromptBuilder.recentHistory(history),
                         PromptBuilder.userMessage(text, hits), listOfNotNull(image?.let { Content.ImageFile(it.path) })) { draftReply = it }
                 }
-                docs = library.docs
+                showDocs()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -337,6 +383,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     useGpu = false
                     notice = "The graphics chip couldn't run this model, so the app went back to the main processor."
                 }
+                condenseSoon()
             }
         }
     }
@@ -398,7 +445,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (busy) { notice = "Wait for the answer to finish first."; return }
         val watcher = contained.watcher ?: findModel()?.let(::ModelWatcher)
         if (watcher == null) { notice = "Add a model under Chat first. The app needs it to watch and listen."; return }
-        val home = library
+        val home = target
+        val homeName = targetName
         longTask("Starting the video") {
             val results = media.map { uri ->
                 val name = getApplication<Application>().fileInfo(uri).name
@@ -409,7 +457,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (!stopAsked) working = "Learning from $name: $how"
                     }) { home.add(name, it) }
                     home.add(name, notes)
-                    if (stopAsked) "Stopped. What it had learned from $name is saved." else "Learned from $name. The notes are in ${project.name}."
+                    if (stopAsked) "Stopped. What it had learned from $name is saved." else "Learned from $name. The notes are in $homeName."
                 } catch (e: UnreadableDocument) { e.message!! }
             }
             (results + listOfNotNull(if (files.isEmpty() || stopAsked) null else addAll(files))).joinToString(" ")
@@ -438,34 +486,121 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val failed = mutableListOf<String>()
         var added = 0
         for (uri in uris) {
-            try { added += library.addFile(uri) } catch (e: Exception) {
+            try { added += target.addFile(uri) } catch (e: Exception) {
                 Log.w(TAG, "add file", e)
                 val name = runCatching { getApplication<Application>().fileInfo(uri).name }.getOrDefault("A file")
                 failed += if (e is UnreadableDocument) e.message!! else "$name couldn't be read."
             }
         }
-        return (listOfNotNull(if (added > 0) "Added $added to ${project.name}." else null) + failed).joinToString(" ")
+        return (listOfNotNull(if (added > 0) "Added $added to $targetName." else null) + failed).joinToString(" ")
     }
 
-    fun addNote(title: String, text: String) = task("Saving") {
+    /** From a chat, so it goes where every later chat can find it. */
+    fun keepForever(text: String) = saveNote("", text, shared, "the library for every project")
+
+    fun addNote(title: String, text: String) = saveNote(title, text, target, targetName)
+
+    private fun saveNote(title: String, text: String, home: LibraryStore, homeName: String) = task("Saving") {
         val name = title.trim().ifEmpty { "Note " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date()) }
-        library.add(name, text)
-        "Added to ${project.name}."
+        home.add(name, text)
+        "Added to $homeName."
     }
 
-    fun remove(doc: LibraryDoc) = task("Removing") { library.remove(doc.id); null }
+    fun remove(doc: LibraryDoc) = task("Removing") { target.remove(doc.id); null }
+
+    fun showEverywhere(on: Boolean) { if (free()) { everywhere = on; prefs.edit().putBoolean("everywhere", on).apply() } }
+
+    /** Hands this project's whole library to every project. */
+    fun shareAll() = task("Moving") {
+        val n = library.moveTo(shared)
+        "Moved $n document${if (n == 1) "" else "s"}. Every project can use ${if (n == 1) "it" else "them"} now."
+    }
+
+    fun chooseFolder(tree: Uri) = task("Copying the library to the folder") {
+        LibraryFolder.remember(getApplication(), tree)
+        val chosen = LibraryFolder(getApplication(), tree)
+        val taken = shared.connect(chosen)
+        if (shared.folderLost) {
+            shared.connect(prefs.getString("folder", null)?.let { LibraryFolder(getApplication(), Uri.parse(it)) })
+            throw UnreadableDocument("The app can't use that folder. Try another one, or make a new one in Documents.")
+        }
+        prefs.edit().putString("folder", tree.toString()).apply()
+        "The library is kept in ${chosen.label}." + if (taken > 0) " Took in $taken document${if (taken == 1) "" else "s"} that were there." else ""
+    }
+
+    // Condensing
+
+    /** Condenses saved web pages one by one while the app is open and nobody needs the model. */
+    private fun condenseSoon() {
+        if (condenseJob?.isActive == true) return
+        holdCondensing = false
+        condenseJob = viewModelScope.launch(Dispatchers.Default) {
+            delay(IDLE_MS)
+            if (sharedDocs.none { it.waiting }) return@launch
+            condenseAll({ holdCondensing || busy || canStop || modelProgress != null }) { condensing = it }
+        }.also { job -> job.invokeOnCompletion { condensing = null } }
+    }
+
+    /** Frees the model for something the user asked for. */
+    private suspend fun pauseCondensing() {
+        holdCondensing = true
+        val job = condenseJob ?: return
+        if (condensing == null) job.cancel() else engine.stop()
+        job.join()
+    }
+
+    fun condenseNow() {
+        if (busy) { notice = "Wait for the answer to finish first."; return }
+        if (findModel() == null && contained.condenser == null) { notice = "Add a model under Chat first."; return }
+        longTask("Condensing") {
+            val n = condenseAll({ stopAsked }) { if (!stopAsked) working = "Condensing $it" }
+            if (stopAsked) "Stopped. The rest will be condensed later." else "Condensed $n page${if (n == 1) "" else "s"}."
+        }
+    }
+
+    /** Returns how many pages got shorter. */
+    private suspend fun condenseAll(stop: () -> Boolean, onPage: (String) -> Unit): Int {
+        val ask = contained.condenser ?: findModel()?.let { model ->
+            { question: String ->
+                var answer = ""
+                engine.reply(model, Condenser.INSTRUCTIONS, emptyList(), question, emptyList(), 0.1) {
+                    answer = it
+                    if (stop() || it.length > Condenser.LONGEST_ANSWER) engine.stop()
+                }
+                answer
+            }
+        } ?: return 0
+        var shorter = 0
+        while (!stop()) {
+            val doc = shared.docs.firstOrNull { it.waiting } ?: break
+            onPage(doc.name)
+            val text = shared.text(doc.id)
+            val answers = mutableListOf<String>()
+            for (question in Condenser.questions(doc.name, text)) {
+                if (stop()) return shorter
+                answers += try { ask(question) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "condense", e); return shorter }
+            }
+            // An answer that was cut short to make way for the user would lose half the page.
+            if (stop()) return shorter
+            val notes = Condenser.condensed(text, answers, java.time.LocalDate.now().toString())
+            if (notes != null) shorter++
+            withContext(Dispatchers.IO) { shared.replace(doc, notes ?: Condenser.keepWhole(text)) }
+            withContext(Dispatchers.Main) { showDocs() }
+        }
+        return shorter
+    }
 
     suspend fun text(doc: LibraryDoc): String = withContext(Dispatchers.IO) {
-        runCatching { library.text(doc.id) }.getOrDefault("This document is no longer available.")
+        runCatching { target.text(doc.id) }.getOrDefault("This document is no longer available.")
     }
 
     fun export(uri: Uri) = task("Backing up") {
-        getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use(library::export)
+        getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use(target::export)
         "Library backed up."
     }
 
     fun import(uri: Uri) = task("Restoring") {
-        val n = getApplication<Application>().contentResolver.openInputStream(uri)!!.use(library::addZip)
+        val n = getApplication<Application>().contentResolver.openInputStream(uri)!!.use(target::addZip)
         "Restored $n documents."
     }
 
@@ -553,6 +688,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         begin("Making a $kind")
         viewModelScope.launch {
             try {
+                pauseCondensing()
                 checkMakers()
                 val size = pictureSizes.minByOrNull { it.pixels }
                 val length = clipLengths.minOrNull()
@@ -606,6 +742,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         contained.scope.launch(Dispatchers.IO) {
             val part = File(modelDir, "incoming.part")
             try {
+                pauseCondensing()
                 val app = getApplication<Application>()
                 val info = app.fileInfo(uri)
                 if (!info.name.endsWith(".litertlm")) throw UnreadableDocument("Choose a model file that ends in .litertlm.")
@@ -636,6 +773,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 report((e as? UnreadableDocument)?.message ?: "Couldn't copy the model.", e)
             } finally {
                 modelProgress = null
+                withContext(NonCancellable + Dispatchers.Main) { condenseSoon() }
             }
         }
     }
@@ -654,6 +792,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         stopAsked = true
+        holdCondensing = true
         contained.pictureMaker.stopped = true
         contained.videoMaker.stopped = true
         engine.stop()
@@ -673,7 +812,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         begin(label)
         canStop = true
         task(label) {
-            try { block() } catch (e: CancellationException) { if (stopAsked) "Stopped." else throw e } finally {
+            try { pauseCondensing(); block() } catch (e: CancellationException) { if (stopAsked) "Stopped." else throw e } finally {
                 withContext(NonCancellable + Dispatchers.Main) { canStop = false }
                 WorkService.stop(getApplication())
             }
@@ -687,7 +826,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try { block()?.let { say(it) } } catch (e: Exception) {
                 report((e as? UnreadableDocument)?.message ?: "That didn't work.", e)
             } finally {
-                withContext(Dispatchers.Main) { docs = library.docs; working = null }
+                withContext(Dispatchers.Main) { showDocs(); working = null; condenseSoon() }
             }
         }
     }
@@ -711,5 +850,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."
         private const val PAGES_PER_QUESTION = 3
         private const val PAGES_PER_TOPIC = 5
+        private const val QUESTION_CHARS = 14_000
+        private const val TOPIC_CHARS = 21_000
+        private const val IDLE_MS = 15_000L
     }
 }

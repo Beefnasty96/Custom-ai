@@ -3,6 +3,7 @@ package app.contained
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.provider.DocumentsContract
 import android.net.Uri
 import android.text.format.DateUtils
 import android.widget.VideoView
@@ -27,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -203,7 +205,7 @@ private fun Bubble(message: ChatMessage, vm: MainViewModel?) {
                     Text("Searched: ${message.sources.joinToString()}", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!mine && vm != null) TextButton({ vm.addNote("", message.text) }, contentPadding = PaddingValues(0.dp)) {
+                if (!mine && vm != null) TextButton({ vm.keepForever(message.text) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Save to library")
                 }
             }
@@ -268,7 +270,7 @@ private fun ProjectList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet
     LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             Text("Projects", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge)
-            Text("Each project keeps its own chats, library, topics and instructions.",
+            Text("Each project keeps its own chats, topics and instructions, and can have files of its own. Every project also uses the shared library.",
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(vm.projects, key = { it.id }) { p ->
@@ -298,7 +300,7 @@ private fun ProjectList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet
     deleting?.let { p ->
         AlertDialog({ deleting = null }, { TextButton({ vm.deleteProject(p); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
-            title = { Text("Delete ${p.name}?") }, text = { Text("Its chats and library are erased from this phone. This can't be undone.") })
+            title = { Text("Delete ${p.name}?") }, text = { Text("Its chats and its own files are erased from this phone. The library for every project stays. This can't be undone.") })
     }
 }
 
@@ -306,11 +308,13 @@ private fun ProjectList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet
 private fun LibraryScreen(vm: MainViewModel) {
     var learning by rememberSaveable(vm.project.id) { mutableStateOf(false) }
     var writing by rememberSaveable { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<LibraryDoc?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addFiles(it) }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addFiles(it) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(vm::export) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::import) }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::chooseFolder) }
     val free = vm.working == null
 
     if (writing) {
@@ -323,6 +327,35 @@ private fun LibraryScreen(vm: MainViewModel) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(vm.everywhere, { vm.showEverywhere(true) }, { Text("Every project (${vm.sharedDocs.size})") })
+                FilterChip(!vm.everywhere, { vm.showEverywhere(false) }, { Text("Only ${vm.project.name} (${vm.projectDocs.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            }
+            if (vm.everywhere) {
+                Text("The AI keeps this for good and uses it in every chat and project. What it finds on the web is saved here.",
+                    Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), RoundedCornerShape(12.dp), MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
+                        val place = vm.folder
+                        Text(when {
+                            place == null -> "Pick a folder on your phone and the library is also kept there as text files. They stay if the app is removed. To get them back, pick the same folder again."
+                            vm.folderLost -> "The app can't reach $place. Nothing is lost, but new things are only kept inside the app until you pick the folder again."
+                            else -> "Also kept in $place"
+                        }, style = MaterialTheme.typography.bodyMedium, color = if (vm.folderLost) MaterialTheme.colorScheme.error else Color.Unspecified)
+                        TextButton({ pickFolder.launch(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")) },
+                            enabled = free, contentPadding = PaddingValues(0.dp)) { Text(if (place == null) "Choose a folder" else "Change folder") }
+                    }
+                }
+                val waiting = vm.sharedDocs.count { it.waiting }
+                if (waiting > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(vm.condensing?.let { "Condensing $it" } ?: "$waiting web page${if (waiting == 1) "" else "s"} to condense. The AI does this while the app is open and idle.",
+                        Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(vm::condenseNow, enabled = free && !vm.busy) { Text("Do it now") }
+                }
+            } else {
+                Text("Only ${vm.project.name} uses these.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                if (vm.projectDocs.isNotEmpty()) TextButton({ sharing = true }, enabled = free, contentPadding = PaddingValues(0.dp)) { Text("Let every project use them") }
+            }
             Button({ learning = true }, Modifier.fillMaxWidth(), enabled = free) { Text("Learn from the web") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton({ pick.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = free) { Text("Add files") }
@@ -347,10 +380,10 @@ private fun LibraryScreen(vm: MainViewModel) {
                 })
             HorizontalDivider()
         }
-        if (vm.docs.isEmpty()) item { Text("Your library is empty.", Modifier.padding(vertical = 24.dp)) }
+        if (vm.docs.isEmpty()) item { Text(if (vm.everywhere) "Nothing here yet." else "${vm.project.name} has no files of its own.", Modifier.padding(vertical = 24.dp)) }
         items(vm.docs, key = { it.id }) { d ->
             ListItem({ Text(d.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }, Modifier.clickable { viewing = d },
-                supportingContent = { Text("About ${maxOf(1, d.chars / 6)} words, added ${DateUtils.getRelativeTimeSpanString(d.addedAt)}") })
+                supportingContent = { Text((if (d.waiting) "To condense. " else "") + "About ${maxOf(1, d.chars / 6)} words, added ${DateUtils.getRelativeTimeSpanString(d.addedAt)}") })
             HorizontalDivider()
         }
         item {
@@ -360,6 +393,10 @@ private fun LibraryScreen(vm: MainViewModel) {
             }
         }
     }
+    if (sharing) AlertDialog({ sharing = false }, { TextButton({ vm.shareAll(); sharing = false }) { Text("Move them") } },
+        dismissButton = { TextButton({ sharing = false }) { Text("Cancel") } },
+        title = { Text("Let every project use these?") },
+        text = { Text("All ${vm.projectDocs.size} move out of ${vm.project.name} into the library for every project. Anything there with the same name is replaced.") })
     viewing?.let { d ->
         val text by produceState("", d.id) { value = vm.text(d) }
         AlertDialog({ viewing = null }, { TextButton({ viewing = null }) { Text("Close") } },
@@ -465,7 +502,7 @@ private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
     var link by rememberSaveable { mutableStateOf("") }
     BackHandler(onBack = close)
     Text("Learn a topic", style = MaterialTheme.typography.titleLarge)
-    Text("The app saves up to five pages from each place you pick into ${vm.project.name}. If you're offline, the topic waits until the app is open with a connection.")
+    Text("The app saves up to five pages from each place you pick into the library that every project uses. If you're offline, the topic waits until the app is open with a connection.")
     OutlinedTextField(topic, { topic = it }, Modifier.fillMaxWidth(), label = { Text("Topic") }, singleLine = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(anywhere, { anywhere = !anywhere }, { Text("Whole web") })
