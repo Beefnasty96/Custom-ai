@@ -39,6 +39,7 @@ class ProjectStore(private val context: Context) {
 
     fun library(p: Project) = LibraryStore(context, File(folder(p), "library"))
     fun chats(p: Project) = ChatStore(File(folder(p), "chats"))
+    fun pictures(p: Project) = PictureStore(File(folder(p), "pictures"))
     fun deleteFiles(p: Project) { folder(p).deleteRecursively() }
 
     fun create(name: String) = Project(UUID.randomUUID().toString(), name, PromptBuilder.DEFAULT_INSTRUCTIONS)

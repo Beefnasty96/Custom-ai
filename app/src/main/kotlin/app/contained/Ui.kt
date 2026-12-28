@@ -36,14 +36,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.contained.core.WebSource
+import app.contained.pictures.PictureSize
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private fun modelUrl(size: String) =
     "https://huggingface.co/litert-community/gemma-4-$size-it-litert-lm/resolve/main/gemma-4-$size-it.litertlm?download=true"
 
-private enum class Screen { Chat, Library, Settings }
+private enum class Screen { Chat, Library, Pictures, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,7 +79,13 @@ fun ContainedUi(vm: MainViewModel) {
             },
             bottomBar = {
                 Column(Modifier.navigationBarsPadding()) {
-                    vm.working?.let { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    vm.working?.let { doing ->
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (vm.canStop) Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(doing, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(vm::stop) { Text("Stop") }
+                        }
+                    }
                     PrimaryTabRow(screen.ordinal) {
                         Screen.entries.forEach { s -> Tab(screen == s, { screen = s }, text = { Text(s.name) }) }
                     }
@@ -89,6 +97,7 @@ fun ContainedUi(vm: MainViewModel) {
                 when (screen) {
                     Screen.Chat -> if (vm.modelName == null) ModelSetup(vm) else ChatScreen(vm)
                     Screen.Library -> LibraryScreen(vm)
+                    Screen.Pictures -> PicturesScreen(vm)
                     Screen.Settings -> SettingsScreen(vm)
                 }
             }
@@ -149,7 +158,7 @@ private fun ChatScreen(vm: MainViewModel) {
             items(vm.chat.messages) { Bubble(it, vm) }
             vm.draftReply?.let { draft ->
                 item {
-                    Bubble(ChatMessage(false, draft.ifEmpty { vm.phase.ifEmpty { "Thinking" } + ". The first answer also loads the model, so it takes longer." }), null)
+                    Bubble(ChatMessage(false, draft.ifEmpty { vm.phase.ifEmpty { "Thinking" } + if (vm.phase.isEmpty()) ". The first answer also loads the model, so it takes longer." else "" }), null)
                 }
             }
         }
@@ -227,7 +236,7 @@ private fun Photo(path: String, modifier: Modifier) {
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, path) {
         value = withContext(Dispatchers.IO) { File(path).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(path)?.asImageBitmap() } }
     }
-    bitmap?.let { Image(it, "Attached photo", modifier.clip(RoundedCornerShape(10.dp))) }
+    bitmap?.let { Image(it, "Picture", modifier.clip(RoundedCornerShape(10.dp))) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -292,6 +301,7 @@ private fun LibraryScreen(vm: MainViewModel) {
     var writing by rememberSaveable { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<LibraryDoc?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addFiles(it) }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addFiles(it) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(vm::export) }
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::import) }
     val free = vm.working == null
@@ -311,7 +321,10 @@ private fun LibraryScreen(vm: MainViewModel) {
                 FilledTonalButton({ pick.launch(arrayOf("*/*")) }, Modifier.weight(1f), enabled = free) { Text("Add files") }
                 FilledTonalButton({ writing = true }, Modifier.weight(1f), enabled = free) { Text("Write a note") }
             }
-            Text("Takes PDF, Word (.docx), text, CSV, code, and a .zip of a whole code project. You can also share a file, text or web page from another app and pick Contained. Adding something with the same name replaces the old one.",
+            FilledTonalButton({ pickVideo.launch(arrayOf("video/*", "audio/*")) }, Modifier.fillMaxWidth(), enabled = free && !vm.busy) { Text("Learn from a video or recording") }
+            Text("The AI listens to a video, looks at a frame every 15 to 30 seconds and saves notes here. That can take longer than the video itself.",
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Files can be PDF, Word (.docx), text, CSV, code, and a .zip of a whole code project. You can also share a video, file, text or web page from another app and pick Contained. Adding something with the same name replaces the old one.",
                 Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(vm.project.topics, key = { "topic " + it.name }) { t ->
@@ -346,6 +359,61 @@ private fun LibraryScreen(vm: MainViewModel) {
             dismissButton = { TextButton({ vm.remove(d); viewing = null }, enabled = free) { Text("Remove from library") } },
             title = { Text(d.name) },
             text = { Text(if (text.length > 5000) text.take(5000) + "\n\n(Showing the first part only.)" else text, Modifier.verticalScroll(rememberScrollState())) })
+    }
+}
+
+private fun gigabytes(bytes: Long) = "%.1f GB".format(bytes / 1e9)
+
+@Composable
+private fun PicturesScreen(vm: MainViewModel) {
+    var prompt by rememberSaveable { mutableStateOf("") }
+    var large by rememberSaveable { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<Picture?>(null) }
+    val size = if (large) PictureSize.LARGE else PictureSize.SMALL
+    val download = vm.pictureDownload
+    LaunchedEffect(download != null) {
+        do { vm.checkPictureModel(); delay(2_000) } while (vm.pictureDownload != null)
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Describe a picture") }, minLines = 2, maxLines = 6)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PictureSize.entries.forEach { s -> FilterChip(size == s, { large = s == PictureSize.LARGE }, { Text(s.label) }) }
+            }
+            when {
+                size in vm.pictureSizes -> {
+                    Button({ vm.makePicture(prompt, size) }, Modifier.fillMaxWidth(), enabled = prompt.isNotBlank() && vm.working == null && !vm.busy) { Text("Make picture") }
+                    Text("Works offline. Expect a minute or two for a quick one and several for a detailed one. The chat model loads again afterwards.",
+                        Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                download != null -> {
+                    Text("Downloading the picture model: ${gigabytes(download.done)} of ${gigabytes(download.total)}." +
+                        if (download.waiting) " Waiting for Wi-Fi." else " You can leave the app.")
+                    LinearProgressIndicator({ download.done.toFloat() / download.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    TextButton(vm::cancelPictureDownload) { Text("Cancel download") }
+                }
+                else -> {
+                    Text("This size needs a one-time download over Wi-Fi. After that, pictures are made on this phone, offline.")
+                    Button({ vm.downloadPictureModel(size) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        Text("Download the picture model, ${gigabytes(vm.missingBytes(size))}")
+                    }
+                }
+            }
+        }
+        items(vm.pictures, key = { it.file.name }) { p ->
+            Column(Modifier.clickable { viewing = p }) {
+                Photo(p.file.path, Modifier.fillMaxWidth())
+                Text(p.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    viewing?.let { p ->
+        AlertDialog({ viewing = null }, { TextButton({ vm.savePictureToGallery(p); viewing = null }) { Text("Save to gallery") } },
+            dismissButton = {
+                TextButton({ vm.deletePicture(p); viewing = null }) { Text("Delete") }
+                TextButton({ prompt = p.prompt; viewing = null }) { Text("Use words again") }
+            },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Photo(p.file.path, Modifier.fillMaxWidth()); Text(p.prompt) } })
     }
 }
 
@@ -434,6 +502,12 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     }
     ModelButtons(vm)
     HorizontalDivider()
-    Text("The AI model, your chats and your library stay on this phone. With the web switched off, the app sends nothing.",
+    if (vm.pictureSizes.isNotEmpty()) {
+        Text("Pictures", style = MaterialTheme.typography.titleMedium)
+        Text("Created using Bonsai Image by Prism ML.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(vm::deletePictureModel, enabled = !vm.busy && vm.working == null) { Text("Remove the picture model to free space") }
+        HorizontalDivider()
+    }
+    Text("The AI models, your chats, pictures and library stay on this phone. With the web switched off, the app sends nothing.",
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

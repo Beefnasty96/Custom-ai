@@ -4,6 +4,8 @@ An Android app that runs an open AI model on the phone, with or without a connec
 
 When the phone is online, the app can search the whole web through [Tavily](https://tavily.com), look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to the project's library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
 
+**Pictures** makes pictures from a description, offline, with Bonsai Image 4B. It needs a one-time 4.3 GB download, and 2.5 GB more for the larger size. **Library > Learn from a video or recording** has the chat model listen to a video on the phone and look at its frames, then saves notes with times to the library. It reads files on the phone, not links to video sites.
+
 ## Install
 
 1. In the phone's browser, download [Contained.apk](https://github.com/Beefnasty96/Custom-ai/raw/downloads/Contained.apk) and open it.
@@ -15,3 +17,5 @@ When the phone is online, the app can search the whole web through [Tavily](http
 JDK 21, Gradle 8.14 and Android SDK 36. Set `ANDROID_HOME`, then run `gradle :app:assembleRelease`. Without `CONTAINED_SIGNING` pointing at a signing properties file, the build uses the debug key, which can't update an installed release.
 
 Tests: `gradle :core:test :app:testDebugUnitTest`
+
+Borrowed code and models are listed in [THIRD_PARTY.md](THIRD_PARTY.md).

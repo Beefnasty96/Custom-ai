@@ -4,28 +4,40 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.provider.MediaStore
+import android.content.ContentValues
+import android.os.Environment
 import android.util.Log
+import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.contained.core.PictureRequest
 import app.contained.core.PromptBuilder
 import app.contained.core.Turn
 import app.contained.core.UnreadableDocument
+import app.contained.core.VideoNotes
 import app.contained.core.WebPlan
 import app.contained.core.WebQuery
 import app.contained.core.WebSource
+import app.contained.pictures.PictureMaker
+import app.contained.pictures.PictureModel
+import app.contained.pictures.PictureSize
+import com.google.ai.edge.litertlm.Content
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+import kotlin.random.Random
 import org.json.JSONException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -35,6 +47,10 @@ class ContainedApp : Application() {
     val projects by lazy { ProjectStore(this) }
     var web = WebClient(this)
     val engine by lazy { AiEngine(this) }
+    val pictureModel by lazy { PictureModel(this) }
+    val pictureMaker by lazy { PictureMaker(this, pictureModel) }
+    /** Set by tests, which have no model to watch with. */
+    var watcher: Watcher? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val saving = Dispatchers.IO.limitedParallelism(1)
@@ -57,6 +73,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var project by mutableStateOf(projects.firstOrNull { it.id == prefs.getString("project", null) } ?: projects.first()); private set
     private var library = store.library(project)
     private var chatStore = store.chats(project)
+    private var pictureStore = store.pictures(project)
 
     var docs by mutableStateOf<List<LibraryDoc>>(emptyList()); private set
     var chats by mutableStateOf<List<Chat>>(emptyList()); private set
@@ -64,6 +81,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var draftReply by mutableStateOf<String?>(null); private set
     var busy by mutableStateOf(false); private set
     var working by mutableStateOf<String?>(null); private set
+    /** True while [working] is something long that the user can stop. */
+    var canStop by mutableStateOf(false); private set
+    var pictures by mutableStateOf<List<Picture>>(emptyList()); private set
+    var pictureSizes by mutableStateOf(emptySet<PictureSize>()); private set
+    var pictureDownload by mutableStateOf<PictureModel.Progress?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var photo by mutableStateOf<File?>(null); private set
     var modelName by mutableStateOf(findModel()?.name); private set
@@ -120,6 +142,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val newChats = store.chats(p)
         library = newLibrary
         chatStore = newChats
+        val newPictures = store.pictures(p)
+        pictureStore = newPictures
+        pictures = emptyList()
         docs = emptyList()
         chats = emptyList()
         chat = newChatValue()
@@ -127,7 +152,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try { newLibrary.load() } catch (e: Exception) { report("Couldn't open the library.", e) }
             val saved = newChats.all()
+            val made = newPictures.all()
             withContext(Dispatchers.Main) {
+                pictures = made
                 docs = newLibrary.docs
                 chats = saved
                 working = null
@@ -221,7 +248,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 phase = "Deciding whether to look online"
                 val files = library.index.search(question, 5).map { it.passage.docName }.distinct()
                 var decision = ""
-                engine.reply(model, WebPlan.INSTRUCTIONS, emptyList(), WebPlan.question(question, files), null, 0.1) { decision = it }
+                engine.reply(model, WebPlan.INSTRUCTIONS, emptyList(), WebPlan.question(question, files), emptyList(), 0.1) { decision = it }
                 val query = WebPlan.parse(decision)
                 if (query == null || stopAsked) return emptySet()
                 phase = "Looking up \u201c${query.words}\u201d"
@@ -263,6 +290,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             addTopic(topic, WebPlan.sourcesFor(topic))
             return
         }
+        PictureRequest.parse(text)?.takeIf { photo == null }?.let { return drawInChat(text, it) }
         busy = true
         stopAsked = false
         phase = ""
@@ -285,7 +313,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val hits = PromptBuilder.withinBudget((fromWeb + known).distinctBy { it.passage })
                     sources = hits.map { it.passage.docName }.distinct()
                     engine.reply(model, project.instructions, PromptBuilder.recentHistory(history),
-                        PromptBuilder.userMessage(text, hits), image) { draftReply = it }
+                        PromptBuilder.userMessage(text, hits), listOfNotNull(image?.let { Content.ImageFile(it.path) })) { draftReply = it }
                 }
                 docs = library.docs
             } catch (e: CancellationException) {
@@ -307,7 +335,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun stop() { stopAsked = true; engine.stop() }
+    fun stop() {
+        stopAsked = true
+        contained.pictureMaker.stopped = true
+        engine.stop()
+        if (canStop) working = "Stopping"
+    }
 
     fun newChat() { if (!busy) chat = newChatValue() }
     fun open(c: Chat) { if (!busy) chat = c }
@@ -340,7 +373,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // Library
 
-    fun addFiles(uris: List<Uri>) = task("Reading ${uris.size} file${if (uris.size == 1) "" else "s"}") {
+    fun addFiles(uris: List<Uri>) {
+        val (media, files) = uris.partition(::isVideoOrSound)
+        if (media.isEmpty()) return readFiles(files)
+        watch(media, files)
+    }
+
+    private fun isVideoOrSound(uri: Uri): Boolean {
+        val app = getApplication<Application>()
+        val type = app.contentResolver.getType(uri)
+            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(runCatching { app.fileInfo(uri).name }.getOrDefault("").substringAfterLast('.').lowercase())
+        return type != null && (type.startsWith("video/") || type.startsWith("audio/"))
+    }
+
+    /** Watches or listens to each file and saves the notes to the library. */
+    private fun watch(media: List<Uri>, files: List<Uri>) {
+        if (busy) { notice = "Wait for the answer to finish first."; return }
+        val watcher = contained.watcher ?: findModel()?.let(::ModelWatcher)
+        if (watcher == null) { notice = "Add a model under Chat first. The app needs it to watch and listen."; return }
+        val home = library
+        longTask("Starting the video") {
+            val results = media.map { uri ->
+                val name = getApplication<Application>().fileInfo(uri).name
+                if (stopAsked) return@map "Didn't get to $name."
+                try {
+                    val notes = VideoWatcher(getApplication(), watcher) { stopAsked }.watch(uri, name, { at, of ->
+                        val how = if (of > 0) "${VideoNotes.clock(at)} of ${VideoNotes.clock(of)}" else VideoNotes.clock(at)
+                        if (!stopAsked) working = "Learning from $name: $how"
+                    }) { home.add(name, it) }
+                    home.add(name, notes)
+                    if (stopAsked) "Stopped. What it had learned from $name is saved." else "Learned from $name. The notes are in ${project.name}."
+                } catch (e: UnreadableDocument) { e.message!! }
+            }
+            (results + listOfNotNull(if (files.isEmpty() || stopAsked) null else addAll(files))).joinToString(" ")
+        }
+    }
+
+    private inner class ModelWatcher(private val model: File) : Watcher {
+        override suspend fun hear(wav: ByteArray, question: String) = ask(question, 0.1, Content.AudioBytes(wav))
+        override suspend fun see(frame: File, question: String) = ask(question, 0.3, Content.ImageFile(frame.path))
+        override suspend fun read(question: String) = ask(question, 0.3)
+
+        private suspend fun ask(question: String, temperature: Double, vararg media: Content): String {
+            var answer = ""
+            engine.reply(model, WATCHING, emptyList(), question, media.toList(), temperature) {
+                answer = it
+                // A small model can get stuck repeating itself, which would otherwise go on for minutes.
+                if (it.length > 2 * VideoNotes.LONGEST) engine.stop()
+            }
+            return answer
+        }
+    }
+
+    private fun readFiles(uris: List<Uri>) = task("Reading ${uris.size} file${if (uris.size == 1) "" else "s"}") { addAll(uris) }
+
+    private fun addAll(uris: List<Uri>): String {
         val failed = mutableListOf<String>()
         var added = 0
         for (uri in uris) {
@@ -350,7 +437,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 failed += if (e is UnreadableDocument) e.message!! else "$name couldn't be read."
             }
         }
-        (listOfNotNull(if (added > 0) "Added $added to ${project.name}." else null) + failed).joinToString(" ")
+        return (listOfNotNull(if (added > 0) "Added $added to ${project.name}." else null) + failed).joinToString(" ")
     }
 
     fun addNote(title: String, text: String) = task("Saving") {
@@ -373,6 +460,105 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun import(uri: Uri) = task("Restoring") {
         val n = getApplication<Application>().contentResolver.openInputStream(uri)!!.use(library::addZip)
         "Restored $n documents."
+    }
+
+    // Pictures
+
+    /** Call often while downloading. The downloads themselves belong to Android and don't need the app. */
+    suspend fun checkPictureModel() {
+        val model = contained.pictureModel
+        val (progress, ready) = withContext(Dispatchers.IO) { model.progress() to PictureSize.entries.filter(model::ready).toSet() }
+        if (progress?.failed == true) notice = "A picture model download failed. Press download to try again."
+        pictureDownload = progress?.takeIf { it.total > 0 }
+        pictureSizes = ready
+    }
+
+    fun missingBytes(size: PictureSize) = contained.pictureModel.missingBytes(size)
+
+    fun downloadPictureModel(size: PictureSize) {
+        val model = contained.pictureModel
+        if (model.missingBytes(size) > model.dir.usableSpace - 1_000_000_000L) { notice = "Not enough free space for the picture model."; return }
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { model.download(size) } } catch (e: Exception) { report("Couldn't start the download.", e) }
+            checkPictureModel()
+        }
+    }
+
+    fun cancelPictureDownload() {
+        viewModelScope.launch { withContext(Dispatchers.IO) { contained.pictureModel.cancel() }; checkPictureModel() }
+    }
+
+    fun deletePictureModel() {
+        if (!free()) return
+        viewModelScope.launch { withContext(Dispatchers.IO) { contained.pictureModel.delete() }; checkPictureModel() }
+    }
+
+    fun makePicture(prompt: String, size: PictureSize) {
+        if (prompt.isBlank() || !free()) return
+        longTask("Making the picture") { draw(prompt.trim(), size) { working = it }; null }
+    }
+
+    private suspend fun draw(prompt: String, size: PictureSize, onStep: (String) -> Unit): Picture {
+        val home = pictureStore
+        onStep("Making room in memory")
+        engine.unload()
+        val maker = contained.pictureMaker
+        if (stopAsked) throw CancellationException()
+        val picture = home.add(maker.make(prompt, size, Random.nextLong()) { if (!stopAsked) onStep(it) }, prompt)
+        withContext(Dispatchers.Main) { pictures = listOf(picture) + pictures }
+        return picture
+    }
+
+    private fun drawInChat(text: String, prompt: String) {
+        val asked = chat.copy(messages = chat.messages + ChatMessage(true, text), updatedAt = now())
+        fun answer(words: String, image: String? = null) =
+            keepChat(asked.copy(messages = asked.messages + ChatMessage(false, words, image = image), updatedAt = now()))
+        keepChat(asked)
+        busy = true
+        phase = "Making a picture"
+        draftReply = ""
+        begin("Making a picture")
+        viewModelScope.launch {
+            try {
+                checkPictureModel()
+                val size = pictureSizes.minByOrNull { it.pixels }
+                if (size == null) answer("I need the picture model for that. Open the Pictures tab to download it once, then ask me again.")
+                else {
+                    val copy = withContext(Dispatchers.Default) {
+                        val made = draw(prompt, size) { phase = it }
+                        // The chat keeps its own copy, so deleting one leaves the other.
+                        made.file.copyTo(File(File(getApplication<Application>().filesDir, "photos").apply { mkdirs() }, "${UUID.randomUUID()}.png"))
+                    }
+                    answer("Here it is. It's also under Pictures, where you can save it to your gallery.", copy.path)
+                }
+            } catch (e: CancellationException) {
+                if (stopAsked) answer("Stopped.") else throw e
+            } catch (e: Exception) {
+                answer("The picture didn't work: ${e.message ?: e.javaClass.simpleName}")
+                Log.w(TAG, "picture", e)
+            } finally {
+                draftReply = null
+                busy = false
+                WorkService.stop(getApplication())
+            }
+        }
+    }
+
+    fun deletePicture(p: Picture) {
+        pictures = pictures - p
+        val home = pictureStore
+        contained.scope.launch(contained.saving) { home.delete(p) }
+    }
+
+    fun savePictureToGallery(p: Picture) = task("Saving") {
+        val resolver = getApplication<Application>().contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "contained-${p.file.name}")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Contained")
+        }) ?: throw IOException("No gallery")
+        resolver.openOutputStream(uri)!!.use { out -> p.file.inputStream().use { it.copyTo(out) } }
+        "Saved to your gallery, in the Contained album."
     }
 
     // Model and settings
@@ -430,8 +616,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun changeInstructions(text: String) = change(project.copy(instructions = text.ifBlank { PromptBuilder.DEFAULT_INSTRUCTIONS }))
 
     override fun onCleared() {
+        stopAsked = true
+        contained.pictureMaker.stopped = true
         engine.stop()
         contained.scope.launch { engine.unload() }
+    }
+
+    private fun begin(title: String) {
+        stopAsked = false
+        contained.pictureMaker.stopped = false
+        WorkService.start(getApplication(), title)
+    }
+
+    /** A [task] that can be stopped and carries on with the screen off. */
+    private fun longTask(label: String, block: suspend () -> String?) {
+        if (working != null) { notice = "Still working on the last change. Try again in a moment."; return }
+        begin(label)
+        canStop = true
+        task(label) {
+            try { block() } catch (e: CancellationException) { if (stopAsked) "Stopped." else throw e } finally {
+                withContext(NonCancellable + Dispatchers.Main) { canStop = false }
+                WorkService.stop(getApplication())
+            }
+        }
     }
 
     private fun task(label: String, block: suspend () -> String?) {
@@ -461,6 +668,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "Contained"
+        const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."
         const val PAGES_PER_QUESTION = 3
         const val PAGES_PER_TOPIC = 5
     }

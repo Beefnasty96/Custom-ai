@@ -1,6 +1,7 @@
 package app.contained
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.contained.core.CodeChunker
@@ -210,6 +211,26 @@ class ChatStore(private val dir: File) {
                 m.optString("image").ifEmpty { null })
         }, o.getLong("updatedAt"))
     }
+}
+
+data class Picture(val file: File, val prompt: String)
+
+/** Pictures the app made, each beside a text file holding its description. */
+class PictureStore(private val dir: File) {
+    fun all(): List<Picture> = dir.listFiles { f -> f.extension == "png" }.orEmpty().sortedByDescending { it.name }
+        .map { Picture(it, runCatching { words(it).readText() }.getOrDefault("")) }
+
+    fun add(bitmap: Bitmap, prompt: String): Picture {
+        dir.mkdirs()
+        val file = File(dir, "${System.currentTimeMillis()}.png")
+        words(file).writeSafely(prompt)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return Picture(file, prompt)
+    }
+
+    fun delete(p: Picture) { p.file.delete(); words(p.file).delete() }
+
+    private fun words(file: File) = File(dir, file.nameWithoutExtension + ".txt")
 }
 
 private fun JSONArray.objects() = List(length(), ::getJSONObject)

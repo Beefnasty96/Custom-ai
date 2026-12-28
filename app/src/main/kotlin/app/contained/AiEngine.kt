@@ -49,28 +49,28 @@ class AiEngine(private val context: Context) {
     }
 
     suspend fun reply(
-        model: File, instructions: String, history: List<Turn>, message: String, image: File?,
+        model: File, instructions: String, history: List<Turn>, message: String, media: List<Content>,
         temperature: Double = 0.7, onText: (String) -> Unit,
     ) = mutex.withLock {
         stopped = false
         var answered = false
         val listen: (String) -> Unit = { answered = answered || it.isNotBlank(); onText(it) }
         try {
-            generate(model, instructions, history, message, image, temperature, listen)
+            generate(model, instructions, history, message, media, temperature, listen)
         } catch (e: Exception) {
             // Some graphics chips load the model and then fail on the first word.
             if (e is CancellationException || stopped || answered || !useGpu) throw e
             settings.edit().putBoolean("useGpu", false).apply()
             release()
-            generate(model, instructions, history, message, image, temperature, listen)
+            generate(model, instructions, history, message, media, temperature, listen)
         }
     }
 
     private suspend fun generate(
-        model: File, instructions: String, history: List<Turn>, message: String, image: File?,
+        model: File, instructions: String, history: List<Turn>, message: String, media: List<Content>,
         temperature: Double, onText: (String) -> Unit,
     ) {
-        val ready = load(model, vision = image != null)
+        val ready = load(model, senses = media.isNotEmpty())
         val config = ConversationConfig(
             systemInstruction = Contents.of(instructions),
             initialMessages = history.map { if (it.fromUser) Message.user(it.text) else Message.model(it.text) },
@@ -79,7 +79,7 @@ class AiEngine(private val context: Context) {
         ready.createConversation(config).use { conversation ->
             active = conversation
             try {
-                val parts = listOfNotNull(image?.let { Content.ImageFile(it.path) }, Content.Text(message))
+                val parts = media + Content.Text(message)
                 val text = StringBuilder()
                 if (!stopped) conversation.sendMessageStream(Contents.of(parts)).collect {
                     text.append(it.toString())
@@ -106,30 +106,30 @@ class AiEngine(private val context: Context) {
         loadedFor = null
     }
 
-    private fun load(model: File, vision: Boolean): Engine {
-        // An engine that can see photos also handles plain text, so only ever upgrade.
+    private fun load(model: File, senses: Boolean): Engine {
+        // An engine that can see and hear also handles plain text, so only ever upgrade.
         val key = "${model.path}:${model.length()}"
-        engine?.let { if (loadedFor == "$key:vision" || (loadedFor == key && !vision)) return it }
+        engine?.let { if (loadedFor == "$key:senses" || (loadedFor == key && !senses)) return it }
         release()
-        val loaded = if (!useGpu) start(model, Backend.CPU(), vision) else try {
+        val loaded = if (!useGpu) start(model, Backend.CPU(), senses) else try {
             gpuTrial.createNewFile()
-            start(model, Backend.GPU(), vision)
+            start(model, Backend.GPU(), senses)
         } catch (e: Exception) {
             settings.edit().putBoolean("useGpu", false).apply()
-            start(model, Backend.CPU(), vision)
+            start(model, Backend.CPU(), senses)
         } finally {
             gpuTrial.delete()
         }
         engine = loaded
-        loadedFor = if (vision) "$key:vision" else key
+        loadedFor = if (senses) "$key:senses" else key
         return loaded
     }
 
-    private fun start(model: File, backend: Backend, vision: Boolean): Engine {
+    private fun start(model: File, backend: Backend, senses: Boolean): Engine {
         val gpu = backend is Backend.GPU
         val e = Engine(EngineConfig(
-            modelPath = model.path, backend = backend, visionBackend = if (vision) backend else null,
-            maxNumTokens = CONTEXT_TOKENS, 
+            modelPath = model.path, backend = backend, visionBackend = if (senses) backend else null,
+            audioBackend = if (senses) Backend.CPU() else null, maxNumTokens = CONTEXT_TOKENS,
             // The faster half-precision default is what garbles text, and its cache can't be shared.
             activationDataType = if (gpu) ActivationDataType.FLOAT32 else null,
             cacheDir = File(context.cacheDir, if (gpu) "engine-gpu32" else "engine-cpu").apply { mkdirs() }.path,

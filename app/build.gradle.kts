@@ -19,8 +19,8 @@ android {
         applicationId = "app.contained"
         minSdk = 31
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
@@ -61,6 +61,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    // The same build LiteRT-LM brings. The plain litert artifact holds the same classes and clashes with it.
+    implementation("com.google.ai.edge.litert:litert-ynnpack:2.5.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     testImplementation("junit:junit:4.13.2")
