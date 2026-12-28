@@ -1,1 +1,0 @@
-/home/user/custom-ai/app/build/intermediates/cxx/Release/406b2l4p/obj/arm64-v8a
