@@ -29,19 +29,21 @@ import app.contained.core.MapRegion
 import java.util.Date
 import kotlinx.coroutines.delay
 
-private fun size(bytes: Long) = if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "${maxOf(1, bytes / 1_000_000)} MB"
+internal fun size(bytes: Long) = if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "${maxOf(1, bytes / 1_000_000)} MB"
 
 @Composable
 fun MapScreen(maps: MapsModel) {
+    var lots by rememberSaveable { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { while (true) { maps.refresh(); delay(2_000) } }
-    if (maps.navigating) managing = false
-    if (managing || (maps.maps.isEmpty() && !maps.navigating)) MapList(maps) { managing = false }
-    else TheMap(maps) { managing = true }
+    if (maps.navigating) { managing = false; lots = false }
+    if (lots) LotList(maps.lots, maps.middle) { lots = false }
+    else if (managing || (maps.maps.isEmpty() && !maps.navigating)) MapList(maps, { lots = true }) { managing = false }
+    else TheMap(maps, { lots = true }) { managing = true }
 }
 
 @Composable
-private fun TheMap(maps: MapsModel, manage: () -> Unit) {
+private fun TheMap(maps: MapsModel, getLots: () -> Unit, manage: () -> Unit) {
     var following by remember { mutableStateOf(maps.navigating) }
     var words by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
@@ -59,15 +61,20 @@ private fun TheMap(maps: MapsModel, manage: () -> Unit) {
     DisposableEffect(Unit) { onDispose { maps.watch(false) } }
     BackHandler(maps.chosen != null && !maps.navigating) { maps.choose(null) }
 
+    BackHandler(maps.lots.picked != null && !maps.navigating) { maps.lots.drop() }
+
+    val lots = maps.lots
+    var zoom by remember { mutableIntStateOf(0) }
     val fix = maps.fix
     val nav = maps.progress
     var fitted by remember { mutableStateOf<Any?>(null) }
     var placed by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        AndroidView({ MapCanvas(it, { following = false }, maps::drop) }, Modifier.fillMaxSize(), onRelease = { it.close() }) { view ->
+        AndroidView({ MapCanvas(it, { following = false }, maps::drop, { if (!maps.navigating) lots.tap(it) }, { zoom = it }) }, Modifier.fillMaxSize(), onRelease = { it.close() }) { view ->
             view.show(maps.maps)
             view.keepScreenOn = maps.navigating
             view.draw(maps.route)
+            view.draw(lots.view.takeIf { lots.shown }, lots.picked?.lot)
             view.mark(fix, maps.chosen?.at, nav?.at?.takeIf { !nav.offRoute }, nav?.heading)
             maps.middle = view.middle
             if (maps.navigating) {
@@ -110,10 +117,17 @@ private fun TheMap(maps: MapsModel, manage: () -> Unit) {
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!maps.navigating) FilledTonalButton(manage) { Text("Maps") }
+                if (!maps.navigating) {
+                    FilledTonalButton(manage) { Text("Maps") }
+                    FilterChip(lots.shown && lots.view != null, { if (lots.view == null) getLots() else lots.show(!lots.shown) }, { Text("Property lines") },
+                        colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface))
+                }
                 if (!following) FilledTonalButton({ if (maps.navigating) following = true else locate() }) { Text(if (maps.navigating) "Back to route" else "Where am I") }
             }
-            if (maps.navigating) Trip(maps) else maps.chosen?.let { PlaceCard(maps, it, ::locate) { following = true } }
+            if (!maps.navigating && lots.shown && lots.view != null && zoom < LotLayer.FROM_ZOOM && lots.picked == null && maps.chosen == null)
+                Text("Zoom in to see property lines", Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+            val lot = lots.picked
+            if (maps.navigating) Trip(maps) else if (lot != null) LotCard(maps, lot) else maps.chosen?.let { PlaceCard(maps, it, ::locate) { following = true } }
         }
     }
 }
@@ -184,7 +198,7 @@ private fun Trip(maps: MapsModel) = Card(Modifier.fillMaxWidth()) {
 }
 
 @Composable
-private fun MapList(maps: MapsModel, close: () -> Unit) {
+private fun MapList(maps: MapsModel, getLots: () -> Unit, close: () -> Unit) {
     var removing by remember { mutableStateOf<MapRegion?>(null) }
     LaunchedEffect(Unit) { if (maps.listing == null && !maps.asking) maps.browse(maps.folder.ifEmpty { "north-america/us" }) }
     BackHandler(maps.maps.isNotEmpty()) { close() }
@@ -210,6 +224,16 @@ private fun MapList(maps: MapsModel, close: () -> Unit) {
                 if (r.path in maps.broken) TextButton({ maps.consider(r) }) { Text("Get the rest") }
                 else if (r.path in maps.lacking) TextButton({ maps.consider(r) }) { Text("Add addresses") }
                 TextButton({ removing = r }) { Text("Delete") }
+            }
+        }
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Property lines and owners", style = MaterialTheme.typography.titleLarge)
+                    Text(if (maps.lots.here.isEmpty()) "Michigan, one county at a time" else "On this phone: " + maps.lots.here.keys.joinToString(", ") { it.removeSuffix(" County") }, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(getLots) { Text("Counties") }
             }
         }
         item {

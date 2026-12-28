@@ -38,7 +38,8 @@ import kotlinx.coroutines.withContext
 data class Fix(val at: GeoPoint, val heading: Double?, val speed: Double, val accuracy: Double)
 
 /** Everything behind the Maps tab. It belongs to the app rather than the screen, so directions go on with the screen off. */
-class MapsModel(private val context: Context, private val scope: CoroutineScope, server: MapServer = MapServer()) {
+class MapsModel(private val context: Context, private val scope: CoroutineScope, server: MapServer = MapServer(), lotServer: LotServer = LotServer()) {
+    val lots by lazy { LotsModel(context, scope, lotServer) }
     val store = MapStore(context, server)
     private val planner = RoutePlanner(context, store.roads)
     private val prefs = context.getSharedPreferences("maps", 0)
@@ -216,7 +217,7 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
         return known.take(8) + more.take(6) + whole + more.drop(6)
     }
 
-    fun choose(place: Place?) { chosen = place; results = null; if (!navigating) clearRoute() }
+    fun choose(place: Place?) { chosen = place; results = null; lots.drop(); if (!navigating) clearRoute() }
 
     fun drop(at: GeoPoint) {
         if (navigating) return

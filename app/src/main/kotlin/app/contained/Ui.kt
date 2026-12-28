@@ -67,6 +67,7 @@ fun ContainedUi(vm: MainViewModel) {
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(vm.notice) { vm.notice?.let { vm.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
         LaunchedEffect(vm.maps.notice) { vm.maps.notice?.let { vm.maps.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
+        LaunchedEffect(vm.maps.lots.notice) { vm.maps.lots.notice?.let { vm.maps.lots.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
         BackHandler(screen != Screen.Chat) { screen = Screen.Chat }
 
         Scaffold(

@@ -30,7 +30,7 @@ import org.mapsforge.map.view.InputListener
 private fun GeoPoint.onMap() = LatLong(lat, lon)
 
 /** The moving map: the downloaded maps, the route, the pin and the phone's own place. */
-class MapCanvas(context: Context, onHandled: () -> Unit, private val onLongPress: (GeoPoint) -> Unit) : MapView(context) {
+class MapCanvas(context: Context, onHandled: () -> Unit, private val onLongPress: (GeoPoint) -> Unit, onTap: (GeoPoint) -> Unit = {}, onZoom: (Int) -> Unit = {}) : MapView(context) {
     private val prefs = context.getSharedPreferences("maps", 0)
     private val density = resources.displayMetrics.density
     private var ground: TileRendererLayer? = null
@@ -38,6 +38,7 @@ class MapCanvas(context: Context, onHandled: () -> Unit, private val onLongPress
     private var shown: List<File>? = null
     private val casing = line(Color.rgb(20, 60, 160), 9f)
     private val road = line(Color.rgb(66, 133, 244), 6f)
+    private val lots = LotLayer(density, onTap)
     private val marks = Marks(density) { onLongPress(it) }
     private var drawn: Route? = null
     private var turned = 0f
@@ -51,7 +52,8 @@ class MapCanvas(context: Context, onHandled: () -> Unit, private val onLongPress
             override fun onMoveEvent() = onHandled()
             override fun onZoomEvent() {}
         })
-        listOf(casing, road, marks).forEach(::addLayer)
+        model.mapViewPosition.addObserver { val zoom = model.mapViewPosition.zoomLevel.toInt(); post { onZoom(zoom) } }
+        listOf(lots, casing, road, marks).forEach(::addLayer)
     }
 
     private fun line(color: Int, width: Float) = Polyline(AndroidGraphicFactory.INSTANCE.createPaint().apply {
@@ -76,13 +78,19 @@ class MapCanvas(context: Context, onHandled: () -> Unit, private val onLongPress
         val tiles = AndroidUtil.createTileRendererLayer(cache, model.mapViewPosition, source, MapsforgeThemes.DEFAULT, false, false, true)
         layerManager.layers.add(0, tiles)
         // Names are a layer of their own, so they stay readable when the map is turned and lie on top of the route.
-        labels = LabelLayer(AndroidGraphicFactory.INSTANCE, tiles.labelStore).also { layerManager.layers.add(3, it) }
+        labels = LabelLayer(AndroidGraphicFactory.INSTANCE, tiles.labelStore).also { layerManager.layers.add(4, it) }
         ground = tiles
         val box = source.boundingBox()
         if (first) prefs.getString("view", null)?.split(' ')?.let { (lat, lon, zoom) ->
             setCenter(LatLong(lat.toDouble(), lon.toDouble())); zoom(zoom.toInt().toByte())
         }
         if (!box.contains(model.mapViewPosition.center)) { setCenter(box.centerPoint); zoom(10) }
+    }
+
+    fun draw(from: LotView?, picked: Lot?) {
+        if (lots.from === from && lots.picked === picked) return
+        lots.from = from; lots.picked = picked
+        layerManager.redrawLayers()
     }
 
     fun mark(fix: Fix?, pin: GeoPoint?, onRoad: GeoPoint?, heading: Double?) {

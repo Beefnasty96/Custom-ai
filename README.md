@@ -12,6 +12,8 @@ When the phone is online, the app can search the whole web through [Tavily](http
 
 **Maps** works as an offline GPS. Download a state or country once over Wi-Fi, and after that the map, the search and spoken turn-by-turn directions for driving, biking and walking need no connection. The position comes from the phone's GPS and stays on the phone. Maps come from OpenStreetMap. In the US, house numbers come from public address records, and from the Census Bureau's number ranges where no records are open. When the app only knows about where a number is, it says so. Elsewhere the numbers are the ones in OpenStreetMap. There is no live traffic.
 
+**Property lines** cover the Michigan counties that publish their records openly. The phone gets a county straight from that county's own public server, once, over Wi-Fi. After that the lines are on the map when you zoom in, and tapping a lot shows its owner, address, size and parcel number. Some counties publish the lines without owners. The records are only as good and as recent as the county's, and the lines are not a survey. `app/src/main/assets/lots-michigan.json` lists every source.
+
 ## Install
 
 1. In the phone's browser, download [Contained.apk](https://github.com/Beefnasty96/Custom-ai/raw/downloads/Contained.apk) and open it.
