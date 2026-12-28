@@ -1,0 +1,316 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1
+					],
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-.-Release-f5ebdc15457944623624.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.10.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0
+					]
+				},
+				{
+					"build" : "_deps/llama-build",
+					"childIndexes" : 
+					[
+						2,
+						5,
+						6
+					],
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-_deps.llama-build-Release-b2bc27d058ef7c40d5d8.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama"
+				},
+				{
+					"build" : "_deps/llama-build/ggml",
+					"childIndexes" : 
+					[
+						3
+					],
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-_deps.llama-build.ggml-Release-419e9bb212d4b7715008.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 1,
+					"projectIndex" : 2,
+					"source" : "/home/user/vid/llama/ggml"
+				},
+				{
+					"build" : "_deps/llama-build/ggml/src",
+					"childIndexes" : 
+					[
+						4
+					],
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-_deps.llama-build.ggml.src-Release-199b192f2359e4c4c219.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 2,
+					"projectIndex" : 2,
+					"source" : "/home/user/vid/llama/ggml/src",
+					"targetIndexes" : 
+					[
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"build" : "_deps/llama-build/ggml/src/ggml-cpu",
+					"jsonFile" : "directory-_deps.llama-build.ggml.src.ggml-cpu-Release-8665f4790b3db0514ac8.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 3,
+					"projectIndex" : 2,
+					"source" : "/home/user/vid/llama/ggml/src/ggml-cpu"
+				},
+				{
+					"build" : "_deps/llama-build/src",
+					"jsonFile" : "directory-_deps.llama-build.src-Release-162d7a604d0962a5b576.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 1,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/src",
+					"targetIndexes" : 
+					[
+						4
+					]
+				},
+				{
+					"build" : "_deps/llama-build/vendor",
+					"childIndexes" : 
+					[
+						7,
+						8,
+						9,
+						10,
+						11
+					],
+					"jsonFile" : "directory-_deps.llama-build.vendor-Release-0db9d5e280877095610b.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 1,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor"
+				},
+				{
+					"build" : "_deps/llama-build/vendor/hash",
+					"jsonFile" : "directory-_deps.llama-build.vendor.hash-Release-62da2acdd8fb49958bab.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 6,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor/hash",
+					"targetIndexes" : 
+					[
+						5
+					]
+				},
+				{
+					"build" : "_deps/llama-build/vendor/miniaudio",
+					"jsonFile" : "directory-_deps.llama-build.vendor.miniaudio-Release-a007ec35ed38018010cc.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 6,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor/miniaudio"
+				},
+				{
+					"build" : "_deps/llama-build/vendor/nlohmann",
+					"jsonFile" : "directory-_deps.llama-build.vendor.nlohmann-Release-830e1a13932ac92e9a3a.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 6,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor/nlohmann"
+				},
+				{
+					"build" : "_deps/llama-build/vendor/sheredom",
+					"jsonFile" : "directory-_deps.llama-build.vendor.sheredom-Release-8f193ec121364d086e86.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 6,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor/sheredom"
+				},
+				{
+					"build" : "_deps/llama-build/vendor/wuffs",
+					"jsonFile" : "directory-_deps.llama-build.vendor.wuffs-Release-c90af8df6a17dc49fc1c.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.14"
+					},
+					"parentIndex" : 6,
+					"projectIndex" : 1,
+					"source" : "/home/user/vid/llama/vendor/wuffs",
+					"targetIndexes" : 
+					[
+						6
+					]
+				}
+			],
+			"name" : "Release",
+			"projects" : 
+			[
+				{
+					"childIndexes" : 
+					[
+						1
+					],
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "contained_native",
+					"targetIndexes" : 
+					[
+						0
+					]
+				},
+				{
+					"childIndexes" : 
+					[
+						2
+					],
+					"directoryIndexes" : 
+					[
+						1,
+						5,
+						6,
+						7,
+						8,
+						9,
+						10,
+						11
+					],
+					"name" : "llama.cpp",
+					"parentIndex" : 0,
+					"targetIndexes" : 
+					[
+						4,
+						5,
+						6
+					]
+				},
+				{
+					"directoryIndexes" : 
+					[
+						2,
+						3,
+						4
+					],
+					"name" : "ggml",
+					"parentIndex" : 1,
+					"targetIndexes" : 
+					[
+						1,
+						2,
+						3
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "contained_text::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-contained_text-Release-7fa266a923f37acc3c01.json",
+					"name" : "contained_text",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 3,
+					"id" : "ggml::@5dca07ab0e77b5af6ddc",
+					"jsonFile" : "target-ggml-Release-a4ee03569f93570b8b73.json",
+					"name" : "ggml",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 3,
+					"id" : "ggml-base::@5dca07ab0e77b5af6ddc",
+					"jsonFile" : "target-ggml-base-Release-25f4336e1715e9a3de37.json",
+					"name" : "ggml-base",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 3,
+					"id" : "ggml-cpu::@5dca07ab0e77b5af6ddc",
+					"jsonFile" : "target-ggml-cpu-Release-fb0b95fe3a05f4cdda0b.json",
+					"name" : "ggml-cpu",
+					"projectIndex" : 2
+				},
+				{
+					"directoryIndex" : 5,
+					"id" : "llama::@af043c1aa1ae7f9d767d",
+					"jsonFile" : "target-llama-Release-c58bb3cf0a3eef64bd1d.json",
+					"name" : "llama",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 7,
+					"id" : "vendor-hash::@71324f4397cfced04de7",
+					"jsonFile" : "target-vendor-hash-Release-09cb70d0099d17421deb.json",
+					"name" : "vendor-hash",
+					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 11,
+					"id" : "vendor-wuffs::@c2aa9008627bc2390f82",
+					"jsonFile" : "target-vendor-wuffs-Release-fa4a8791b6bc629768fe.json",
+					"name" : "vendor-wuffs",
+					"projectIndex" : 1
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "/home/user/custom-ai/app/.cxx/Release/406b2l4p/arm64-v8a",
+		"source" : "/home/user/custom-ai/app/src/main/cpp"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 7
+	}
+}

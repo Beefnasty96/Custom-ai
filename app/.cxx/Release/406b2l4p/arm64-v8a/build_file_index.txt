@@ -1,0 +1,12 @@
+/home/user/custom-ai/app/src/main/cpp/CMakeLists.txt
+/home/user/vid/llama/CMakeLists.txt
+/home/user/vid/llama/ggml/CMakeLists.txt
+/home/user/vid/llama/ggml/src/CMakeLists.txt
+/home/user/vid/llama/ggml/src/ggml-cpu/CMakeLists.txt
+/home/user/vid/llama/src/CMakeLists.txt
+/home/user/vid/llama/vendor/CMakeLists.txt
+/home/user/vid/llama/vendor/hash/CMakeLists.txt
+/home/user/vid/llama/vendor/miniaudio/CMakeLists.txt
+/home/user/vid/llama/vendor/nlohmann/CMakeLists.txt
+/home/user/vid/llama/vendor/sheredom/CMakeLists.txt
+/home/user/vid/llama/vendor/wuffs/CMakeLists.txt

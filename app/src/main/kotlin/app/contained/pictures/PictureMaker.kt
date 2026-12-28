@@ -1,10 +1,10 @@
 // The model steps follow the Bonsai Image Android sample, copyright 2026 Daisuke Majima. See THIRD_PARTY.md.
 package app.contained.pictures
 
-import android.app.DownloadManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.net.Uri
+import app.contained.ModelDownload
+import app.contained.ModelFile
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.TensorBuffer
@@ -13,100 +13,28 @@ import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-private class ModelFile(val name: String, val bytes: Long)
+private const val MODEL = "https://huggingface.co/litert-community/Bonsai-Image-ternary-4B/resolve/main"
 
-private val TEXT_ENCODER = ModelFile("textenc_int4.tflite", 1_798_100_240)
+private fun part(name: String, bytes: Long) = ModelFile(name, "$MODEL/$name", bytes)
 
-enum class PictureSize(val pixels: Int, val label: String, painterName: String, painterBytes: Long, decoderName: String) {
-    SMALL(256, "Quick, 256 × 256", "dit_256_int4b32.tflite", 2_267_356_304, "vae_dec_256_fp32.tflite"),
-    LARGE(512, "Detailed, 512 × 512", "dit_int4b32.tflite", 2_267_355_872, "vae_dec_fp32.tflite");
+enum class PictureSize(val pixels: Int, val label: String, painter: ModelFile, decoder: String) {
+    SMALL(256, "Quick, 256 × 256", part("dit_256_int4b32.tflite", 2_267_356_304), "vae_dec_256_fp32.tflite"),
+    LARGE(512, "Detailed, 512 × 512", part("dit_int4b32.tflite", 2_267_355_872), "vae_dec_fp32.tflite");
 
-    private val painter = ModelFile(painterName, painterBytes)
-    private val decoder = ModelFile(decoderName, 198_831_180)
-    internal val files: List<String> get() = needed.map { it.name }
-    private val needed get() = listOf(TEXT_ENCODER, painter, decoder)
-
-    internal fun sizes() = needed.associate { it.name to it.bytes }
-}
-
-/** Fetches the picture model with Android's own downloader, which keeps going with the app closed and resumes. */
-class PictureModel(private val context: Context) {
-    val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "picture-model").apply { mkdirs() }
-    private val manager = context.getSystemService(DownloadManager::class.java)
-    private val ids = context.getSharedPreferences("picture-downloads", 0)
-
-    // A download still running can already have its full length on disk, so its id has to be gone too.
-    private fun has(name: String, bytes: Long) = !ids.contains(name) && File(dir, name).length() == bytes
-
-    fun ready(size: PictureSize) = size.sizes().all { (name, bytes) -> has(name, bytes) }
-
-    fun missingBytes(size: PictureSize) = size.sizes().filter { (name, bytes) -> !has(name, bytes) }.values.sum()
-
-    fun download(size: PictureSize) {
-        for ((name, bytes) in size.sizes()) {
-            if (has(name, bytes) || ids.contains(name)) continue
-            File(dir, name).delete()
-            val request = DownloadManager.Request(Uri.parse("$SOURCE/$name"))
-                .setTitle("Contained picture model").setAllowedOverMetered(false)
-                .setDestinationUri(Uri.fromFile(File(dir, name)))
-            ids.edit().putLong(name, manager.enqueue(request)).apply()
-        }
-    }
-
-    fun cancel() {
-        val all = ids.all.values.map { it as Long }.toLongArray()
-        if (all.isNotEmpty()) manager.remove(*all)
-        ids.edit().clear().apply()
-    }
-
-    class Progress(val done: Long, val total: Long, val waiting: Boolean, val failed: Boolean)
-
-    /** Null when nothing is being fetched. Finished and failed downloads are cleared on the way. */
-    fun progress(): Progress? {
-        var done = 0L
-        var total = 0L
-        var waiting = false
-        var failed = false
-        for ((name, id) in ids.all.mapValues { it.value as Long }) {
-            manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
-                fun value(column: String) = c.getLong(c.getColumnIndexOrThrow(column))
-                val status = if (c.moveToFirst()) value(DownloadManager.COLUMN_STATUS).toInt() else DownloadManager.STATUS_FAILED
-                val all = PictureSize.entries.firstNotNullOf { it.sizes()[name] }
-                when (status) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        ids.edit().remove(name).apply()
-                        if (File(dir, name).length() != all) { File(dir, name).delete(); failed = true }
-                    }
-                    DownloadManager.STATUS_FAILED -> { manager.remove(id); ids.edit().remove(name).apply(); failed = true }
-                    else -> {
-                        total += all
-                        done += value(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR).coerceAtLeast(0)
-                        waiting = waiting || status == DownloadManager.STATUS_PAUSED
-                    }
-                }
-            }
-        }
-        return if (total == 0L && !failed) null else Progress(done, total, waiting, failed)
-    }
-
-    fun delete() { cancel(); dir.listFiles()?.forEach { it.delete() } }
-
-    private companion object {
-        const val SOURCE = "https://huggingface.co/litert-community/Bonsai-Image-ternary-4B/resolve/main"
-    }
+    val files: List<ModelFile> = listOf(part("textenc_int4.tflite", 1_798_100_240), painter, part(decoder, 198_831_180))
 }
 
 /**
  * Makes a picture from words on the main processor. The three parts of the model are loaded one at a time,
  * because together they need more memory than the phone can spare.
  */
-class PictureMaker(private val context: Context, private val model: PictureModel) {
+class PictureMaker(private val context: Context, private val model: ModelDownload) {
     @Volatile var stopped = false
 
     private val tokenizer by lazy { tokenizer(context) }
 
     fun make(prompt: String, size: PictureSize, seed: Long, onStep: (String) -> Unit): Bitmap {
-        val (encoder, painter, decoder) = size.files.map { File(model.dir, it) }
+        val (encoder, painter, decoder) = size.files.map { File(model.dir, it.name) }
         val grid = BonsaiMath.gridFor(size.pixels)
         val tokens = grid * grid
 

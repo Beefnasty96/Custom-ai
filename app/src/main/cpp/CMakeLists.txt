@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(contained_native LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+if(ANDROID)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    # Every phone with a chip that can run the video model has these.
+    set(GGML_CPU_ARM_ARCH "armv8.6-a+dotprod+fp16+i8mm" CACHE STRING "" FORCE)
+endif()
+
+# Set LLAMA_CPP to a local copy to build without a connection.
+include(FetchContent)
+if(DEFINED ENV{LLAMA_CPP})
+    set(FETCHCONTENT_SOURCE_DIR_LLAMA "$ENV{LLAMA_CPP}")
+endif()
+FetchContent_Declare(llama GIT_REPOSITORY https://github.com/ggml-org/llama.cpp GIT_TAG b13741 GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(llama)
+
+if(ANDROID)
+    add_library(contained_text SHARED jni.cpp text_reader.cpp)
+    target_link_options(contained_text PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")
+else()
+    # For trying the text model on a computer: read_text <gguf> <text> <output file>
+    add_executable(read_text host_main.cpp text_reader.cpp)
+    target_link_libraries(read_text PRIVATE llama)
+    return()
+endif()
+target_link_libraries(contained_text PRIVATE llama)

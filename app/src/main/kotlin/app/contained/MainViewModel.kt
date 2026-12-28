@@ -23,8 +23,10 @@ import app.contained.core.WebPlan
 import app.contained.core.WebQuery
 import app.contained.core.WebSource
 import app.contained.pictures.PictureMaker
-import app.contained.pictures.PictureModel
 import app.contained.pictures.PictureSize
+import app.contained.videos.ClipFile
+import app.contained.videos.ClipLength
+import app.contained.videos.VideoMaker
 import com.google.ai.edge.litertlm.Content
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.io.File
@@ -47,7 +49,9 @@ class ContainedApp : Application() {
     val projects by lazy { ProjectStore(this) }
     var web = WebClient(this)
     val engine by lazy { AiEngine(this) }
-    val pictureModel by lazy { PictureModel(this) }
+    val pictureModel by lazy { ModelDownload(this, "picture-model", "Contained picture model") }
+    val videoModel by lazy { ModelDownload(this, "video-model", "Contained video model") }
+    val videoMaker by lazy { VideoMaker(this, videoModel) }
     val pictureMaker by lazy { PictureMaker(this, pictureModel) }
     /** Set by tests, which have no model to watch with. */
     var watcher: Watcher? = null
@@ -85,7 +89,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var canStop by mutableStateOf(false); private set
     var pictures by mutableStateOf<List<Picture>>(emptyList()); private set
     var pictureSizes by mutableStateOf(emptySet<PictureSize>()); private set
-    var pictureDownload by mutableStateOf<PictureModel.Progress?>(null); private set
+    var pictureDownload by mutableStateOf<ModelDownload.Progress?>(null); private set
+    var clipLengths by mutableStateOf(emptySet<ClipLength>()); private set
+    var videoDownload by mutableStateOf<ModelDownload.Progress?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var photo by mutableStateOf<File?>(null); private set
     var modelName by mutableStateOf(findModel()?.name); private set
@@ -290,7 +296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             addTopic(topic, WebPlan.sourcesFor(topic))
             return
         }
-        PictureRequest.parse(text)?.takeIf { photo == null }?.let { return drawInChat(text, it) }
+        PictureRequest.parse(text)?.takeIf { photo == null }?.let { return createInChat(text, it) }
         busy = true
         stopAsked = false
         phase = ""
@@ -338,6 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() {
         stopAsked = true
         contained.pictureMaker.stopped = true
+        contained.videoMaker.stopped = true
         engine.stop()
         if (canStop) working = "Stopping"
     }
@@ -465,32 +472,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Pictures
 
     /** Call often while downloading. The downloads themselves belong to Android and don't need the app. */
-    suspend fun checkPictureModel() {
-        val model = contained.pictureModel
-        val (progress, ready) = withContext(Dispatchers.IO) { model.progress() to PictureSize.entries.filter(model::ready).toSet() }
-        if (progress?.failed == true) notice = "A picture model download failed. Press download to try again."
-        pictureDownload = progress?.takeIf { it.total > 0 }
-        pictureSizes = ready
-    }
-
-    fun missingBytes(size: PictureSize) = contained.pictureModel.missingBytes(size)
-
-    fun downloadPictureModel(size: PictureSize) {
-        val model = contained.pictureModel
-        if (model.missingBytes(size) > model.dir.usableSpace - 1_000_000_000L) { notice = "Not enough free space for the picture model."; return }
-        viewModelScope.launch {
-            try { withContext(Dispatchers.IO) { model.download(size) } } catch (e: Exception) { report("Couldn't start the download.", e) }
-            checkPictureModel()
+    suspend fun checkMakers() {
+        val pictureFiles = PictureSize.entries.flatMap { it.files }
+        val clipFiles = ClipLength.entries.flatMap { it.files }
+        val found = withContext(Dispatchers.IO) {
+            val progress = listOf(contained.pictureModel.progress(pictureFiles), contained.videoModel.progress(clipFiles))
+            Triple(progress, PictureSize.entries.filter { contained.pictureModel.ready(it.files) }.toSet(),
+                ClipLength.entries.filter { contained.videoModel.ready(it.files) }.toSet())
         }
+        if (found.first.any { it?.failed == true }) notice = "A model download failed. Press download to try again."
+        pictureDownload = found.first[0]?.takeIf { it.total > 0 }
+        videoDownload = found.first[1]?.takeIf { it.total > 0 }
+        pictureSizes = found.second
+        clipLengths = found.third
     }
 
-    fun cancelPictureDownload() {
-        viewModelScope.launch { withContext(Dispatchers.IO) { contained.pictureModel.cancel() }; checkPictureModel() }
+    fun missingBytes(size: PictureSize) = contained.pictureModel.missingBytes(size.files)
+    fun missingBytes(length: ClipLength) = contained.videoModel.missingBytes(length.files)
+    fun download(size: PictureSize) = download(contained.pictureModel, size.files)
+    fun download(length: ClipLength) = download(contained.videoModel, length.files)
+    fun cancelPictureDownload() = change(contained.pictureModel) { cancel() }
+    fun cancelVideoDownload() = change(contained.videoModel) { cancel() }
+    fun deletePictureModel() { if (free()) change(contained.pictureModel) { delete() } }
+    fun deleteVideoModel() { if (free()) change(contained.videoModel) { delete() } }
+
+    private fun download(model: ModelDownload, files: List<ModelFile>) {
+        if (model.missingBytes(files) > model.dir.usableSpace - 1_000_000_000L) { notice = "Not enough free space for this model."; return }
+        change(model) { start(files) }
     }
 
-    fun deletePictureModel() {
-        if (!free()) return
-        viewModelScope.launch { withContext(Dispatchers.IO) { contained.pictureModel.delete() }; checkPictureModel() }
+    private fun change(model: ModelDownload, action: ModelDownload.() -> Unit) {
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { model.action() } } catch (e: Exception) { report("That didn't work.", e) }
+            checkMakers()
+        }
     }
 
     fun makePicture(prompt: String, size: PictureSize) {
@@ -498,44 +513,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         longTask("Making the picture") { draw(prompt.trim(), size) { working = it }; null }
     }
 
-    private suspend fun draw(prompt: String, size: PictureSize, onStep: (String) -> Unit): Picture {
+    fun makeVideo(prompt: String, length: ClipLength) {
+        if (prompt.isBlank() || !free()) return
+        longTask("Making the video") { film(prompt.trim(), length) { working = it }; null }
+    }
+
+    private suspend fun draw(prompt: String, size: PictureSize, onStep: (String) -> Unit) = create(onStep) { home, step ->
+        home.add(contained.pictureMaker.make(prompt, size, Random.nextLong(), step), prompt)
+    }
+
+    private suspend fun film(prompt: String, length: ClipLength, onStep: (String) -> Unit) = create(onStep) { home, step ->
+        home.add("mp4", prompt) { file ->
+            ClipFile(file, length.math.width, length.math.height).use { clip ->
+                contained.videoMaker.make(prompt, length, Random.nextLong(), step, clip::add)
+                clip.finish()
+            }
+        }
+    }
+
+    private suspend fun create(onStep: (String) -> Unit, make: (PictureStore, (String) -> Unit) -> Picture): Picture {
         val home = pictureStore
         onStep("Making room in memory")
         engine.unload()
-        val maker = contained.pictureMaker
         if (stopAsked) throw CancellationException()
-        val picture = home.add(maker.make(prompt, size, Random.nextLong()) { if (!stopAsked) onStep(it) }, prompt)
-        withContext(Dispatchers.Main) { pictures = listOf(picture) + pictures }
-        return picture
+        val made = make(home) { if (!stopAsked) onStep(it) }
+        withContext(Dispatchers.Main) { pictures = listOf(made) + pictures }
+        return made
     }
 
-    private fun drawInChat(text: String, prompt: String) {
+    private fun createInChat(text: String, wanted: PictureRequest) {
         val asked = chat.copy(messages = chat.messages + ChatMessage(true, text), updatedAt = now())
-        fun answer(words: String, image: String? = null) =
-            keepChat(asked.copy(messages = asked.messages + ChatMessage(false, words, image = image), updatedAt = now()))
+        fun answer(words: String, file: String? = null) =
+            keepChat(asked.copy(messages = asked.messages + ChatMessage(false, words, image = file), updatedAt = now()))
+        val kind = if (wanted.video) "video" else "picture"
         keepChat(asked)
         busy = true
-        phase = "Making a picture"
+        phase = "Making a $kind"
         draftReply = ""
-        begin("Making a picture")
+        begin("Making a $kind")
         viewModelScope.launch {
             try {
-                checkPictureModel()
+                checkMakers()
                 val size = pictureSizes.minByOrNull { it.pixels }
-                if (size == null) answer("I need the picture model for that. Open the Pictures tab to download it once, then ask me again.")
-                else {
+                val length = clipLengths.minOrNull()
+                if (wanted.video && !VideoMaker.supported) answer(NO_VIDEO_CHIP)
+                else if (if (wanted.video) length == null else size == null) {
+                    answer("I need the $kind model for that. Open the Create tab to download it once, then ask me again.")
+                } else {
                     val copy = withContext(Dispatchers.Default) {
-                        val made = draw(prompt, size) { phase = it }
+                        val made = if (wanted.video) film(wanted.of, length!!) { phase = it } else draw(wanted.of, size!!) { phase = it }
                         // The chat keeps its own copy, so deleting one leaves the other.
-                        made.file.copyTo(File(File(getApplication<Application>().filesDir, "photos").apply { mkdirs() }, "${UUID.randomUUID()}.png"))
+                        made.file.copyTo(File(File(getApplication<Application>().filesDir, "photos").apply { mkdirs() }, "${UUID.randomUUID()}.${made.file.extension}"))
                     }
-                    answer("Here it is. It's also under Pictures, where you can save it to your gallery.", copy.path)
+                    answer("Here it is. It's also under Create, where you can save it to your gallery.", copy.path)
                 }
             } catch (e: CancellationException) {
                 if (stopAsked) answer("Stopped.") else throw e
             } catch (e: Exception) {
-                answer("The picture didn't work: ${e.message ?: e.javaClass.simpleName}")
-                Log.w(TAG, "picture", e)
+                answer("The $kind didn't work: ${e.message ?: e.javaClass.simpleName}")
+                Log.w(TAG, kind, e)
             } finally {
                 draftReply = null
                 busy = false
@@ -552,10 +588,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun savePictureToGallery(p: Picture) = task("Saving") {
         val resolver = getApplication<Application>().contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "contained-${p.file.name}")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Contained")
+        val gallery = if (p.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val uri = resolver.insert(gallery, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "contained-${p.file.name}")
+            put(MediaStore.MediaColumns.MIME_TYPE, if (p.isVideo) "video/mp4" else "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, (if (p.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/Contained")
         }) ?: throw IOException("No gallery")
         resolver.openOutputStream(uri)!!.use { out -> p.file.inputStream().use { it.copyTo(out) } }
         "Saved to your gallery, in the Contained album."
@@ -618,6 +655,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         stopAsked = true
         contained.pictureMaker.stopped = true
+        contained.videoMaker.stopped = true
         engine.stop()
         contained.scope.launch { engine.unload() }
     }
@@ -625,6 +663,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun begin(title: String) {
         stopAsked = false
         contained.pictureMaker.stopped = false
+        contained.videoMaker.stopped = false
         WorkService.start(getApplication(), title)
     }
 
@@ -666,10 +705,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun newChatValue() = Chat(UUID.randomUUID().toString(), emptyList(), now())
     private fun now() = System.currentTimeMillis()
 
-    private companion object {
-        const val TAG = "Contained"
-        const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."
-        const val PAGES_PER_QUESTION = 3
-        const val PAGES_PER_TOPIC = 5
+    companion object {
+        const val NO_VIDEO_CHIP = "Videos need the Snapdragon 8 Gen 3 chip, the one in the Galaxy S24 Ultra. This phone has a different one."
+        private const val TAG = "Contained"
+        private const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."
+        private const val PAGES_PER_QUESTION = 3
+        private const val PAGES_PER_TOPIC = 5
     }
 }

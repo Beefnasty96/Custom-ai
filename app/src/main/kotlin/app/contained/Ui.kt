@@ -2,8 +2,10 @@ package app.contained
 
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.text.format.DateUtils
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,8 +37,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import app.contained.core.WebSource
 import app.contained.pictures.PictureSize
+import app.contained.videos.ClipLength
+import app.contained.videos.VideoMaker
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,7 +50,7 @@ import kotlinx.coroutines.withContext
 private fun modelUrl(size: String) =
     "https://huggingface.co/litert-community/gemma-4-$size-it-litert-lm/resolve/main/gemma-4-$size-it.litertlm?download=true"
 
-private enum class Screen { Chat, Library, Pictures, Settings }
+private enum class Screen { Chat, Library, Create, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +102,7 @@ fun ContainedUi(vm: MainViewModel) {
                 when (screen) {
                     Screen.Chat -> if (vm.modelName == null) ModelSetup(vm) else ChatScreen(vm)
                     Screen.Library -> LibraryScreen(vm)
-                    Screen.Pictures -> PicturesScreen(vm)
+                    Screen.Create -> CreateScreen(vm)
                     Screen.Settings -> SettingsScreen(vm)
                 }
             }
@@ -192,7 +197,7 @@ private fun Bubble(message: ChatMessage, vm: MainViewModel?) {
             if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                message.image?.let { Photo(it, Modifier.fillMaxWidth().heightIn(max = 220.dp)) }
+                message.image?.let { if (it.endsWith(".mp4")) Clip(it) else Photo(it, Modifier.fillMaxWidth().heightIn(max = 220.dp)) }
                 SelectionContainer { Text(if (mine) buildAnnotatedString { append(message.text) } else formatted(message.text)) }
                 if (message.sources.isNotEmpty()) {
                     Text("Searched: ${message.sources.joinToString()}", style = MaterialTheme.typography.labelMedium,
@@ -234,10 +239,12 @@ private fun formatted(text: String) = buildAnnotatedString {
 @Composable
 private fun Photo(path: String, modifier: Modifier) {
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) { File(path).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(path)?.asImageBitmap() } }
+        value = withContext(Dispatchers.IO) { File(path).takeIf { it.exists() }?.let { (if (path.endsWith(".mp4")) firstFrame(path) else BitmapFactory.decodeFile(path))?.asImageBitmap() } }
     }
     bitmap?.let { Image(it, "Picture", modifier.clip(RoundedCornerShape(10.dp))) }
 }
+
+private fun firstFrame(path: String) = runCatching { MediaMetadataRetriever().use { it.setDataSource(path); it.frameAtTime } }.getOrNull()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -365,45 +372,39 @@ private fun LibraryScreen(vm: MainViewModel) {
 private fun gigabytes(bytes: Long) = "%.1f GB".format(bytes / 1e9)
 
 @Composable
-private fun PicturesScreen(vm: MainViewModel) {
+private fun CreateScreen(vm: MainViewModel) {
     var prompt by rememberSaveable { mutableStateOf("") }
-    var large by rememberSaveable { mutableStateOf(false) }
+    var video by rememberSaveable { mutableStateOf(false) }
+    var size by rememberSaveable { mutableStateOf(PictureSize.SMALL) }
+    var length by rememberSaveable { mutableStateOf(ClipLength.SHORT) }
     var viewing by remember { mutableStateOf<Picture?>(null) }
-    val size = if (large) PictureSize.LARGE else PictureSize.SMALL
-    val download = vm.pictureDownload
-    LaunchedEffect(download != null) {
-        do { vm.checkPictureModel(); delay(2_000) } while (vm.pictureDownload != null)
+    val free = vm.working == null && !vm.busy
+    LaunchedEffect(vm.pictureDownload != null || vm.videoDownload != null) {
+        do { vm.checkMakers(); delay(2_000) } while (vm.pictureDownload != null || vm.videoDownload != null)
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("Describe a picture") }, minLines = 2, maxLines = 6)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PictureSize.entries.forEach { s -> FilterChip(size == s, { large = s == PictureSize.LARGE }, { Text(s.label) }) }
+                FilterChip(!video, { video = false }, { Text("Picture") })
+                FilterChip(video, { video = true }, { Text("Video") })
             }
-            when {
-                size in vm.pictureSizes -> {
-                    Button({ vm.makePicture(prompt, size) }, Modifier.fillMaxWidth(), enabled = prompt.isNotBlank() && vm.working == null && !vm.busy) { Text("Make picture") }
-                    Text("Works offline. Expect a minute or two for a quick one and several for a detailed one. The chat model loads again afterwards.",
-                        Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                download != null -> {
-                    Text("Downloading the picture model: ${gigabytes(download.done)} of ${gigabytes(download.total)}." +
-                        if (download.waiting) " Waiting for Wi-Fi." else " You can leave the app.")
-                    LinearProgressIndicator({ download.done.toFloat() / download.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                    TextButton(vm::cancelPictureDownload) { Text("Cancel download") }
-                }
-                else -> {
-                    Text("This size needs a one-time download over Wi-Fi. After that, pictures are made on this phone, offline.")
-                    Button({ vm.downloadPictureModel(size) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Text("Download the picture model, ${gigabytes(vm.missingBytes(size))}")
-                    }
-                }
+            OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text(if (video) "Describe a video" else "Describe a picture") }, minLines = 2, maxLines = 6)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (video) ClipLength.entries.forEach { l -> FilterChip(length == l, { length = l }, { Text(l.label) }) }
+                else PictureSize.entries.forEach { s -> FilterChip(size == s, { size = s }, { Text(s.label) }) }
             }
+            if (!video) Maker(size in vm.pictureSizes, vm.pictureDownload, vm.missingBytes(size), "picture", free && prompt.isNotBlank(),
+                "Works offline. Expect a minute or two for a quick one and several for a detailed one. The chat model loads again afterwards.",
+                { vm.makePicture(prompt, size) }, { vm.download(size) }, vm::cancelPictureDownload)
+            else if (!VideoMaker.supported) Text(MainViewModel.NO_VIDEO_CHIP)
+            else Maker(length in vm.clipLengths, vm.videoDownload, vm.missingBytes(length), "video", free && prompt.isNotBlank(),
+                "Works offline and has no sound. Expect one to three minutes. Two to four sentences work best: who or what is there, what happens, how the camera moves, and the light.",
+                { vm.makeVideo(prompt, length) }, { vm.download(length) }, vm::cancelVideoDownload)
         }
         items(vm.pictures, key = { it.file.name }) { p ->
             Column(Modifier.clickable { viewing = p }) {
                 Photo(p.file.path, Modifier.fillMaxWidth())
-                Text(p.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Text(if (p.isVideo) "Video: ${p.prompt}" else p.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -411,11 +412,47 @@ private fun PicturesScreen(vm: MainViewModel) {
         AlertDialog({ viewing = null }, { TextButton({ vm.savePictureToGallery(p); viewing = null }) { Text("Save to gallery") } },
             dismissButton = {
                 TextButton({ vm.deletePicture(p); viewing = null }) { Text("Delete") }
-                TextButton({ prompt = p.prompt; viewing = null }) { Text("Use words again") }
+                TextButton({ prompt = p.prompt; video = p.isVideo; viewing = null }) { Text("Use words again") }
             },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Photo(p.file.path, Modifier.fillMaxWidth()); Text(p.prompt) } })
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (p.isVideo) Clip(p.file.path) else Photo(p.file.path, Modifier.fillMaxWidth())
+                    Text(p.prompt)
+                }
+            })
     }
 }
+
+/** The button that makes a picture or video, or the one-time download it needs first. */
+@Composable
+private fun Maker(ready: Boolean, download: ModelDownload.Progress?, missing: Long, kind: String, free: Boolean, advice: String,
+    make: () -> Unit, start: () -> Unit, cancel: () -> Unit) {
+    when {
+        ready -> {
+            Button(make, Modifier.fillMaxWidth(), enabled = free) { Text("Make $kind") }
+            Text(advice, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        download != null -> {
+            Text("Downloading the $kind model: ${gigabytes(download.done)} of ${gigabytes(download.total)}." +
+                if (download.waiting) " Waiting for Wi-Fi." else " You can leave the app.")
+            LinearProgressIndicator({ download.done.toFloat() / download.total }, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            TextButton(cancel) { Text("Cancel download") }
+        }
+        else -> {
+            Text("This needs a one-time download over Wi-Fi. After that, ${kind}s are made on this phone, offline.")
+            Button(start, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Download the $kind model, ${gigabytes(missing)}") }
+        }
+    }
+}
+
+/** Plays a clip over and over. */
+@Composable
+private fun Clip(path: String) = AndroidView({ context ->
+    VideoView(context).apply {
+        setVideoPath(path)
+        setOnPreparedListener { it.isLooping = true; start() }
+    }
+}, Modifier.fillMaxWidth().aspectRatio(1.5f))
 
 @Composable
 private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
@@ -502,6 +539,14 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     }
     ModelButtons(vm)
     HorizontalDivider()
+    LaunchedEffect(Unit) { vm.checkMakers() }
+    if (vm.clipLengths.isNotEmpty()) {
+        Text("Videos", style = MaterialTheme.typography.titleMedium)
+        Text("Made with LTX-Video by Lightricks. Its license asks you to say that a video is AI-made when you share it, and not to use it to deceive or harm anyone.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(vm::deleteVideoModel, enabled = !vm.busy && vm.working == null) { Text("Remove the video model to free space") }
+        HorizontalDivider()
+    }
     if (vm.pictureSizes.isNotEmpty()) {
         Text("Pictures", style = MaterialTheme.typography.titleMedium)
         Text("Created using Bonsai Image by Prism ML.", color = MaterialTheme.colorScheme.onSurfaceVariant)

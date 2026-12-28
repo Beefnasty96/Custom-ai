@@ -200,6 +200,8 @@ class ProjectsAndWebTest {
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UiTest {
+    init { org.robolectric.shadows.ShadowBuild.setSystemOnChipModel("SM8650") }
+
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     private fun shot(name: String) {
@@ -231,9 +233,12 @@ class UiTest {
         rule.onNodeWithText("Learn from the web").performClick()
         rule.onNodeWithText("Learn it").assertExists()
         shot("learn")
-        rule.onNodeWithText("Pictures").performClick()
+        rule.onNodeWithText("Create").performClick()
         rule.onNodeWithText("Download the picture model, 4.3 GB").assertExists()
-        shot("pictures")
+        rule.onNodeWithText("Video").performClick()
+        rule.onNodeWithText("5 seconds, 512 × 320").assertExists()
+        rule.onNodeWithText("Download the video model, 5.8 GB").assertExists()
+        shot("create")
         rule.onNodeWithText("Settings").performClick()
         rule.onNodeWithText("Use my library in answers").assertExists()
         rule.onNodeWithText("Use the web when online").assertExists()

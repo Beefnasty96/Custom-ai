@@ -213,18 +213,31 @@ class ChatStore(private val dir: File) {
     }
 }
 
-data class Picture(val file: File, val prompt: String)
+data class Picture(val file: File, val prompt: String) {
+    val isVideo get() = file.extension == "mp4"
+}
 
-/** Pictures the app made, each beside a text file holding its description. */
+/** Pictures and videos the app made, each beside a text file holding its description. */
 class PictureStore(private val dir: File) {
-    fun all(): List<Picture> = dir.listFiles { f -> f.extension == "png" }.orEmpty().sortedByDescending { it.name }
+    fun all(): List<Picture> = dir.listFiles { f -> f.extension == "png" || f.extension == "mp4" }.orEmpty().sortedByDescending { it.name }
         .map { Picture(it, runCatching { words(it).readText() }.getOrDefault("")) }
 
-    fun add(bitmap: Bitmap, prompt: String): Picture {
-        dir.mkdirs()
-        val file = File(dir, "${System.currentTimeMillis()}.png")
-        words(file).writeSafely(prompt)
+    fun add(bitmap: Bitmap, prompt: String) = add("png", prompt) { file ->
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** [write] fills a side file first, so a half-made video never shows up. */
+    fun add(extension: String, prompt: String, write: (File) -> Unit): Picture {
+        dir.mkdirs()
+        val file = File(dir, "${System.currentTimeMillis()}.$extension")
+        val part = File(dir, "making.part")
+        try {
+            write(part)
+            words(file).writeSafely(prompt)
+            if (!part.renameTo(file)) error("Couldn't save it.")
+        } finally {
+            part.delete()
+        }
         return Picture(file, prompt)
     }
 

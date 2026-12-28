@@ -1,0 +1,107 @@
+{
+	"backtraceGraph" : 
+	{
+		"commands" : 
+		[
+			"install"
+		],
+		"files" : 
+		[
+			"/home/user/vid/llama/ggml/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 356,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 357,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 421,
+				"parent" : 0
+			}
+		]
+	},
+	"installers" : 
+	[
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "lib",
+			"paths" : 
+			[
+				"_deps/llama-build/ggml/src/libggml.a"
+			],
+			"targetId" : "ggml::@5dca07ab0e77b5af6ddc",
+			"targetIndex" : 1,
+			"type" : "target"
+		},
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "include",
+			"paths" : 
+			[
+				"/home/user/vid/llama/ggml/include/ggml.h",
+				"/home/user/vid/llama/ggml/include/ggml-cpu.h",
+				"/home/user/vid/llama/ggml/include/ggml-alloc.h",
+				"/home/user/vid/llama/ggml/include/ggml-backend.h",
+				"/home/user/vid/llama/ggml/include/ggml-blas.h",
+				"/home/user/vid/llama/ggml/include/ggml-cann.h",
+				"/home/user/vid/llama/ggml/include/ggml-cpp.h",
+				"/home/user/vid/llama/ggml/include/ggml-cuda.h",
+				"/home/user/vid/llama/ggml/include/ggml-opt.h",
+				"/home/user/vid/llama/ggml/include/ggml-metal.h",
+				"/home/user/vid/llama/ggml/include/ggml-rpc.h",
+				"/home/user/vid/llama/ggml/include/ggml-virtgpu.h",
+				"/home/user/vid/llama/ggml/include/ggml-sycl.h",
+				"/home/user/vid/llama/ggml/include/ggml-vulkan.h",
+				"/home/user/vid/llama/ggml/include/ggml-webgpu.h",
+				"/home/user/vid/llama/ggml/include/ggml-zendnn.h",
+				"/home/user/vid/llama/ggml/include/ggml-openvino.h",
+				"/home/user/vid/llama/ggml/include/gguf.h"
+			],
+			"type" : "file"
+		},
+		{
+			"backtrace" : 2,
+			"component" : "Unspecified",
+			"destination" : "lib",
+			"paths" : 
+			[
+				"_deps/llama-build/ggml/src/libggml-base.a"
+			],
+			"targetId" : "ggml-base::@5dca07ab0e77b5af6ddc",
+			"targetIndex" : 2,
+			"type" : "target"
+		},
+		{
+			"backtrace" : 3,
+			"component" : "Unspecified",
+			"destination" : "lib/cmake/ggml",
+			"paths" : 
+			[
+				"/home/user/custom-ai/app/.cxx/Release/406b2l4p/arm64-v8a/_deps/llama-build/ggml/ggml-config.cmake",
+				"/home/user/custom-ai/app/.cxx/Release/406b2l4p/arm64-v8a/_deps/llama-build/ggml/ggml-config-version.cmake"
+			],
+			"type" : "file"
+		}
+	],
+	"paths" : 
+	{
+		"build" : "_deps/llama-build/ggml",
+		"source" : "/home/user/vid/llama/ggml"
+	}
+}

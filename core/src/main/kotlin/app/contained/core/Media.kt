@@ -148,21 +148,29 @@ class VideoNotes(private val name: String) {
     }
 }
 
-object PictureRequest {
-    private val ask = Regex(
-        "^(?:please |can you |could you |hey |ok )*(?:(?:draw|paint)(?: me)?|(?:make|create|generate|give|show)(?: me)? " +
-            "(?:an? |another )?(?:[\\w-]+ )?(?:picture|image|photo|drawing|painting)(?: of| showing| with|:)) (.+)$",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-    )
+/** A message that asks for a picture or a [video] [of] something. */
+data class PictureRequest(val of: String, val video: Boolean = false) {
+    companion object {
+        private const val PICTURE = "picture|image|photo|drawing|painting"
+        private const val VIDEO = "video|clip|movie|animation"
+        private val ask = Regex(
+            "^(?:please |can you |could you |hey |ok )*(?:(?:draw|paint|film|animate)(?: me)?|(?:make|create|generate|give|show)(?: me)? " +
+                "(?:an? |another )?(?:[\\w-]+ ){0,2}?(?:$PICTURE|$VIDEO)(?: of| showing| with| where|:)) (.+)$",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        )
 
-    /** "Draw a health bar in Godot" wants code, and "draw a conclusion" wants words. */
-    private val notAPicture = Regex("\\b(?:godot|gdscript|code|script|function|_draw|canvas|shader|conclusions?|diagram|chart|table)\\b", RegexOption.IGNORE_CASE)
-    private val namesAPicture = Regex("\\b(?:picture|image|photo|drawing|painting)\\b", RegexOption.IGNORE_CASE)
+        /** "Draw a health bar in Godot" wants code, and "draw a conclusion" wants words. */
+        private val notAPicture = Regex("\\b(?:godot|gdscript|code|script|function|_draw|canvas|shader|conclusions?|diagram|chart|table)\\b", RegexOption.IGNORE_CASE)
+        private val namesIt = Regex("\\b(?:$PICTURE|$VIDEO)\\b", RegexOption.IGNORE_CASE)
+        private val namesVideo = Regex("\\b(?:$VIDEO|film|animate)\\b", RegexOption.IGNORE_CASE)
 
-    /** What to draw, if the message plainly asks for a picture. */
-    fun parse(message: String): String? {
-        val wanted = ask.find(message.trim())?.groupValues?.get(1)?.trim(' ', '.', '?', '!').orEmpty()
-        val plain = namesAPicture.containsMatchIn(message) || !notAPicture.containsMatchIn(message)
-        return wanted.takeIf { it.isNotEmpty() && plain }
+        /** What to make, if the message plainly asks for it. */
+        fun parse(message: String): PictureRequest? {
+            val found = ask.find(message.trim()) ?: return null
+            val of = found.groupValues[1].trim(' ', '.', '?', '!')
+            val start = message.trim().removeSuffix(found.groupValues[1])
+            val plain = namesIt.containsMatchIn(message) || !notAPicture.containsMatchIn(message)
+            return if (of.isNotEmpty() && plain) PictureRequest(of, namesVideo.containsMatchIn(start)) else null
+        }
     }
 }

@@ -51,9 +51,11 @@ class MediaTest {
     }
 
     @Test fun onlyPlainRequestsMakeAPicture() {
-        assertEquals("a red fox in snow", PictureRequest.parse("Draw me a red fox in snow."))
-        assertEquals("a loot chest", PictureRequest.parse("Can you make a pixel-art picture of a loot chest?"))
-        assertEquals("a health bar in Godot", PictureRequest.parse("make an image of a health bar in Godot"))
+        assertEquals(PictureRequest("a red fox in snow"), PictureRequest.parse("Draw me a red fox in snow."))
+        assertEquals(PictureRequest("a loot chest"), PictureRequest.parse("Can you make a pixel-art picture of a loot chest?"))
+        assertEquals(PictureRequest("a health bar in Godot"), PictureRequest.parse("make an image of a health bar in Godot"))
+        assertEquals(PictureRequest("a dragon landing", video = true), PictureRequest.parse("Can you make me a short video of a dragon landing?"))
+        assertEquals(PictureRequest("a clip on a jacket"), PictureRequest.parse("draw a clip on a jacket"))
         for (no in listOf("Draw a health bar in Godot", "draw a conclusion from these notes", "make an inventory script",
             "What does this picture show?", "How do I draw a sprite?")) assertEquals(null, PictureRequest.parse(no), no)
     }

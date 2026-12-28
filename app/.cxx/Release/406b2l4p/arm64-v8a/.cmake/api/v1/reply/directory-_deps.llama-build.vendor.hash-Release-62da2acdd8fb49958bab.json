@@ -1,0 +1,14 @@
+{
+	"backtraceGraph" : 
+	{
+		"commands" : [],
+		"files" : [],
+		"nodes" : []
+	},
+	"installers" : [],
+	"paths" : 
+	{
+		"build" : "_deps/llama-build/vendor/hash",
+		"source" : "/home/user/vid/llama/vendor/hash"
+	}
+}
