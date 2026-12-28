@@ -69,6 +69,8 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
     var middle: GeoPoint? = null
 
     private var indexes = emptyList<PlaceIndex>()
+    private var books = emptyList<AddressBook>()
+    private var booksOf = emptyList<File>()
     private var reader: MapReader? = null
     private var navigator: Navigator? = null
     private var planJob: Job? = null
@@ -92,12 +94,16 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
         broken = withContext(files) { store.broken() }
         download = running
         regions = all
-        if (drawn != maps) { maps = drawn; reopen(here) }
+        lacking = here.filter(store::lacksAddresses).map { it.path }.toSet()
+        if (drawn != maps || here.mapNotNull(store::addresses) != booksOf) { maps = drawn; reopen(here) }
         if (indexJob?.isActive != true) here.firstOrNull { !store.names(it).exists() }?.let(::index)
     }
 
     /** Regions that need another try. */
     var broken by mutableStateOf(emptySet<String>()); private set
+
+    /** Regions whose house numbers aren't here. */
+    var lacking by mutableStateOf(emptySet<String>()); private set
 
     private suspend fun reopen(here: List<MapRegion>) {
         withContext(files) { swap(here) }
@@ -108,9 +114,13 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
     private fun swap(here: List<MapRegion>) {
         val oldIndexes = indexes
         val oldReader = reader
+        val oldBooks = books
+        booksOf = here.mapNotNull(store::addresses)
+        books = booksOf.mapNotNull { try { AddressBook(it) } catch (e: Exception) { Log.w(TAG, "addresses", e); null } }
         indexes = here.map(store::names).filter { it.exists() }.mapNotNull { try { PlaceIndex(it) } catch (e: Exception) { Log.w(TAG, "names", e); it.delete(); null } }
         reader = if (here.isEmpty()) null else MapReader(here.map(store::map))
         oldIndexes.forEach { it.close() }
+        oldBooks.forEach { it.close() }
         oldReader?.let { old -> synchronized(planner) { old.close() } }
     }
 
@@ -190,6 +200,9 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
         val search = PlaceWords.search(text)
         val streets = indexes.flatMap { it.find(search, around, 30) }.let { all -> if (indexes.size > 1) all.sortedBy { it.meters } else all }
         val number = search.house ?: return streets
+        val known = books.flatMap { it.find(search, around, 12) { town -> indexes.flatMap { names -> names.called(town) } } }
+            .let { all -> if (books.size > 1) all.sortedBy { it.meters } else all }
+            .map { it.copy(near = it.near.ifEmpty { indexes.firstNotNullOfOrNull { names -> names.town(it.at).ifEmpty { null } }.orEmpty() }) }
         var tries = 0
         val doors = streets.map { street ->
             if (street.kind != "road" || tries++ >= 6) return@map street
@@ -198,7 +211,9 @@ class MapsModel(private val context: Context, private val scope: CoroutineScope,
         }.distinctBy { Triple(it.name, it.near, it.kind) }
         // A number can be part of a name, such as "7 Eleven".
         val whole = indexes.flatMap { it.find(PlaceWords.Search(null, listOf(number) + search.words), around, 5) }
-        return doors.take(6) + whole + doors.drop(6)
+        // What the map itself knows only helps where the address records have nothing.
+        val more = if (known.isEmpty()) doors else doors.filter { door -> door.kind == "address" && known.none { it.kind == "address" && Geo.meters(it.at, door.at) < 500 } }
+        return known.take(8) + more.take(6) + whole + more.drop(6)
     }
 
     fun choose(place: Place?) { chosen = place; results = null; if (!navigating) clearRoute() }

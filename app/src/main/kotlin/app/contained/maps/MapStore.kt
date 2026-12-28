@@ -23,7 +23,8 @@ open class MapServer {
             connection.requestMethod = method
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.10 (Android; offline maps)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.11 (Android; offline maps)")
+            if (method == "HEAD") connection.setRequestProperty("Accept-Encoding", "identity")
             range?.let { connection.setRequestProperty("Range", it) }
             return read(connection)
         } finally { connection.disconnect() }
@@ -55,6 +56,7 @@ class MapPlan(val region: MapRegion, val roads: List<String>, val files: List<Fi
 class MapStore(private val context: Context, private val server: MapServer) {
     val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "maps").apply { mkdirs() }
     val roads = File(dir, "roads").apply { mkdirs() }
+    private val addresses = File(dir, "addresses").apply { mkdirs() }
     private val names = File(context.filesDir, "map-names").apply { mkdirs() }
     private val prefs = context.getSharedPreferences("maps", 0)
     private val ids = context.getSharedPreferences("maps-downloads", 0)
@@ -70,13 +72,17 @@ class MapStore(private val context: Context, private val server: MapServer) {
     }
 
     /** Every region the user asked for, whether or not it has arrived. */
-    fun regions(): List<MapRegion> = saved().let { all ->
+    fun regions(): List<MapRegion> = regionsIn(saved())
+    private fun regionsIn(all: JSONObject): List<MapRegion> = all.let {
         all.keys().asSequence().map { path -> all.getJSONObject(path).let { MapRegion(path, false, map(path).length(), it.optString("date")) } }.sortedBy { it.name }.toList()
     }
 
     private fun map(path: String) = File(dir, path.replace('/', '_') + ".map")
     fun map(region: MapRegion) = map(region.path)
     fun names(region: MapRegion) = File(names, region.id + ".names")
+    fun addresses(region: MapRegion): File? = region.addresses?.let { File(addresses, it) }?.takeIf { it.exists() && !ids.contains("addresses/${it.name}") }
+    /** Whether house numbers can still be added, such as for a map from before the app had them. */
+    fun lacksAddresses(region: MapRegion) = ready(region) && region.addresses?.let { !File(addresses, it).exists() && !ids.contains("addresses/$it") } == true
     fun ready(region: MapRegion) = map(region).let { it.exists() && !ids.contains(it.name) }
 
     fun list(folder: String): List<MapRegion> {
@@ -101,7 +107,11 @@ class MapStore(private val context: Context, private val server: MapServer) {
             server.size("$ROADS/$name")?.let { MapPlan.File("roads/$name", "$ROADS/$name", it) }
         }
         val map = map(region)
-        return MapPlan(region, roads, (if (map.exists()) emptyList() else listOf(MapPlan.File(map.name, url, bytes))) + missing)
+        val numbers = region.addresses?.takeIf { !File(addresses, it).exists() }?.let { name ->
+            // The map is of use without these, so it doesn't wait for them.
+            try { server.size("$ADDRESSES/$name")?.let { MapPlan.File("addresses/$name", "$ADDRESSES/$name", it) } } catch (_: IOException) { null }
+        }
+        return MapPlan(region, roads, (if (map.exists()) emptyList() else listOf(MapPlan.File(map.name, url, bytes))) + missing + listOfNotNull(numbers))
     }
 
     /** The corners from the first bytes of a map file. */
@@ -151,15 +161,20 @@ class MapStore(private val context: Context, private val server: MapServer) {
         return if (running) Progress(done, total, waiting) else null
     }
 
-    private fun sound(file: File) = if (file.extension != "map") file.length() > 0 else try { MapFile(file).close(); true } catch (_: Exception) { false }
+    private fun sound(file: File) = when (file.extension) {
+        "map" -> try { MapFile(file).close(); true } catch (_: Exception) { false }
+        "addr" -> AddressBook.sound(file)
+        else -> file.length() > 0
+    }
 
     fun delete(region: MapRegion) {
         val all = saved()
         val mine = all.optJSONObject(region.path)?.let(::roadsOf).orEmpty()
         all.remove(region.path)
         val kept = all.keys().asSequence().flatMap { roadsOf(all.getJSONObject(it)) }.toSet()
+        val others = regionsIn(all).mapNotNull { it.addresses }
         prefs.edit().putString("regions", all.toString()).commit()
-        for (name in listOf(map(region).name) + (mine - kept).map { "roads/$it" }) {
+        for (name in listOf(map(region).name) + (mine - kept).map { "roads/$it" } + listOfNotNull(region.addresses?.takeIf { it !in others }?.let { "addresses/$it" })) {
             if (ids.contains(name)) { manager.remove(ids.getLong(name, 0)); ids.edit().remove(name).commit() }
             File(dir, name).delete()
         }
@@ -169,6 +184,8 @@ class MapStore(private val context: Context, private val server: MapServer) {
     companion object {
         /** The first is a fast mirror, which the map makers ask people to use for downloads. */
         val HOSTS = listOf("https://ftp-stud.hs-esslingen.de/pub/Mirrors/download.mapsforge.org/maps", "https://download.mapsforge.org/maps")
+        /** Made with tools/make_addresses.py and kept next to the app. */
+        const val ADDRESSES = "https://raw.githubusercontent.com/Beefnasty96/Custom-ai/addresses/us"
         const val ROADS = "https://brouter.de/brouter/segments4"
     }
 }

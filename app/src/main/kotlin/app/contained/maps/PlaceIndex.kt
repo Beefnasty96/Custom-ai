@@ -26,6 +26,9 @@ class PlaceIndex(private val file: File) : Closeable {
     fun town(at: GeoPoint): String = towns.filter { Math.abs(it.at.lat - at.lat) < 0.2 && Math.abs(it.at.lon - at.lon) < 0.3 }
         .map { it to Geo.meters(it.at, at) / it.reach }.minByOrNull { it.second }?.takeIf { it.second < 3 }?.first?.name.orEmpty()
 
+    /** The towns called [words], and how far each is felt. */
+    fun called(words: List<String>): List<Pair<GeoPoint, Double>> = towns.filter { it.words == words }.map { it.at to it.reach }
+
     fun find(search: PlaceWords.Search, around: GeoPoint, most: Int): List<Place> {
         if (search.words.isEmpty()) return emptyList()
         // "Main Street Ithaca" can be a street in a town, or a name of its own.

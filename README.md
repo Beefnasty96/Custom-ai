@@ -10,7 +10,7 @@ When the phone is online, the app can search the whole web through [Tavily](http
 
 **Library > Learn from a video or recording** has the chat model listen to a video on the phone and look at its frames, then saves notes with times to the library. It reads files on the phone, not links to video sites.
 
-**Maps** works as an offline GPS. Download a state or country once over Wi-Fi, and after that the map, the search and spoken turn-by-turn directions for driving, biking and walking need no connection. The position comes from the phone's GPS and stays on the phone. Maps come from OpenStreetMap, which has few house numbers in many parts of the US. When a number is missing the app shows the closest one it has and says so. There is no live traffic.
+**Maps** works as an offline GPS. Download a state or country once over Wi-Fi, and after that the map, the search and spoken turn-by-turn directions for driving, biking and walking need no connection. The position comes from the phone's GPS and stays on the phone. Maps come from OpenStreetMap. In the US, house numbers come from public address records, and from the Census Bureau's number ranges where no records are open. When the app only knows about where a number is, it says so. Elsewhere the numbers are the ones in OpenStreetMap. There is no live traffic.
 
 ## Install
 

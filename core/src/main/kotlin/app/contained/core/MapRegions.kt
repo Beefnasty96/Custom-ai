@@ -7,6 +7,9 @@ data class MapRegion(val path: String, val isFolder: Boolean, val bytes: Long = 
     val name: String get() = if (path.endsWith("/us")) "United States" else path.substringAfterLast('/').split('-').joinToString(" ") { word ->
         if (word == "us") "US" else if (word in SMALL) word else word.replaceFirstChar(Char::uppercase)
     }.replaceFirstChar(Char::uppercase)
+    /** The name of the file with this state's house numbers, for the places that have one. */
+    val addresses: String? get() = path.takeIf { it.startsWith("north-america/us/") && !isFolder }?.substringAfterLast('/')?.replace(Regex("-\\d+$"), "")
+        ?.takeIf { it !in setOf("puerto-rico", "us-virgin-islands") }?.let { "$it.addr" }
     /** A name that can be a file name. */
     val id: String get() = path.replace('/', '_')
 
@@ -81,7 +84,8 @@ object PlaceWords {
     private val LONG = mapOf(
         "st" to "street", "ave" to "avenue", "av" to "avenue", "rd" to "road", "dr" to "drive", "ln" to "lane", "blvd" to "boulevard",
         "ct" to "court", "pl" to "place", "hwy" to "highway", "pkwy" to "parkway", "sq" to "square", "ter" to "terrace", "cir" to "circle",
-        "trl" to "trail", "expy" to "expressway", "tpke" to "turnpike", "rte" to "route", "rt" to "route", "mt" to "mount", "ft" to "fort",
+        "trl" to "trail", "cv" to "cove", "xing" to "crossing", "aly" to "alley", "plz" to "plaza", "hts" to "heights", "trce" to "trace", "bnd" to "bend",
+        "lndg" to "landing", "cres" to "crescent", "rdg" to "ridge", "vly" to "valley", "fwy" to "freeway", "byp" to "bypass", "co" to "county", "expy" to "expressway", "tpke" to "turnpike", "rte" to "route", "rt" to "route", "mt" to "mount", "ft" to "fort",
         "n" to "north", "s" to "south", "e" to "east", "w" to "west", "ne" to "northeast", "nw" to "northwest", "se" to "southeast", "sw" to "southwest",
     )
     private val MARKS = Regex("\\p{M}+")
@@ -94,18 +98,62 @@ object PlaceWords {
             .let { words -> words.mapIndexed { i, w -> if (w == "st" && i == 0 && words.size > 1) "saint" else LONG[w] ?: w } }
 
     /** A search split into a house number, what to look for, and the ways its last words could be the town it is in. */
-    data class Search(val house: String?, val words: List<String>) {
+    data class Search(val house: String?, val words: List<String>, val zip: Int = 0) {
         val withTown: List<Pair<List<String>, List<String>>> get() =
             (words.size - 1 downTo 1).filter { words.size - it <= 3 }.map { words.take(it) to words.drop(it) }
     }
 
+    /** Numbers written like "147-20" in Queens or "W243N2387" in Wisconsin, or for a building that has several. */
+    private val JOINED = Regex("""(?i)^\s*(\d+-\d+|[nsew]\d+[nsew]\d+)[a-z]?\s+(?=\S)""")
+
     fun search(text: String): Search {
+        val joined = JOINED.find(text)
+        if (joined != null) return search("1 " + text.substring(joined.range.last + 1)).copy(house = joined.groupValues[1].lowercase())
+        val zip = Regex("""\s(\d{5})(-\d{4})?\s*$""").find(text)?.groupValues?.get(1)?.toInt() ?: 0
         // The town and street are enough: a ZIP code and a state at the end only get in the way.
         val parts = text.split(',').map(String::trim).filter(String::isNotEmpty)
         val kept = parts.filterIndexed { i, p -> i == 0 || !p.matches(Regex("""(?i)[a-z]{2}(\s+\d{5}(-\d{4})?)?|\d{5}(-\d{4})?|usa?""")) }
         var words = kept.flatMap(::of)
         if (parts.size == 1 && words.size > 2 && words.last().matches(Regex("\\d{5}"))) words = words.dropLast(1)
         val house = words.firstOrNull()?.takeIf { words.size > 1 && it.matches(Regex("\\d+[a-z]?")) }
-        return Search(house, if (house == null) words else words.drop(1))
+        return Search(house, if (house == null) words else words.drop(1), zip)
+    }
+}
+
+/** One spelling for the names of streets, so different lists of addresses agree. Has to match tools/address_words.py. */
+object StreetWords {
+    val DIRECTIONS = listOf("north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest")
+    private val ORDER = listOf("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+    private val NTH = Regex("0*([0-9]+)(st|nd|rd|th)?")
+    private val NUMBERED = setOf("street", "avenue", "road", "drive", "place", "court", "lane", "terrace", "way", "circle", "boulevard", "parkway")
+    private val COUNTED = setOf("route", "highway", "road", "county", "state", "us", "interstate", "loop", "fm")
+
+    fun key(words: List<String>): String = words.joinToString(" ") { w ->
+        // "St" can be short for both, and lists of addresses mix them up, so they count as one word.
+        NTH.matchEntire(w)?.groupValues?.get(1) ?: if (w == "saint") "street" else ORDER.indexOf(w).let { if (it >= 0) "${it + 1}" else w }
+    }
+
+    /** A key as it would be on a sign. */
+    fun show(key: String): String {
+        val words = key.split(' ')
+        return words.mapIndexed { i, w ->
+            val next = words.getOrNull(i + 1)
+            when {
+                w == "street" && next != null && next !in DIRECTIONS && words.take(i).all { it in DIRECTIONS } -> "Saint"
+                w.all(Char::isDigit) && next in NUMBERED && words.getOrNull(i - 1) !in COUNTED -> w + when {
+                    w.takeLast(2) in setOf("11", "12", "13") -> "th"
+                    w.last() == '1' -> "st"; w.last() == '2' -> "nd"; w.last() == '3' -> "rd"; else -> "th"
+                }
+                w == "us" || w == "fm" -> w.uppercase()
+                else -> w.replaceFirstChar(Char::uppercase)
+            }
+        }.joinToString(" ")
+    }
+
+    /** What a house number could be in the lists, which only have plain numbers. */
+    fun numbers(house: String): List<Int> {
+        val parts = Regex("\\d+").findAll(house).map { it.value }.toList()
+        val joined = parts.first() + parts.drop(1).joinToString("") { if ('-' in house) it.padStart(2, '0') else it }
+        return listOfNotNull(joined.toIntOrNull(), parts.first().toIntOrNull()?.takeIf { '-' in house }).distinct()
     }
 }

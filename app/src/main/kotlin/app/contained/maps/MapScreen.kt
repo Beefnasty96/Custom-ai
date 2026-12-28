@@ -208,6 +208,7 @@ private fun MapList(maps: MapsModel, close: () -> Unit) {
                     Text(if (maps.store.ready(r)) listOf(size(r.bytes), r.date).filter { it.isNotEmpty() }.joinToString(", from ") else "Not here yet", style = MaterialTheme.typography.bodySmall)
                 }
                 if (r.path in maps.broken) TextButton({ maps.consider(r) }) { Text("Get the rest") }
+                else if (r.path in maps.lacking) TextButton({ maps.consider(r) }) { Text("Add addresses") }
                 TextButton({ removing = r }) { Text("Delete") }
             }
         }
@@ -228,15 +229,18 @@ private fun MapList(maps: MapsModel, close: () -> Unit) {
                 Text(if (r.isFolder) "\u203A" else if (have) "Added" else size(r.bytes), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        item { Text("Maps \u00A9 OpenStreetMap contributors, prepared by the Mapsforge and BRouter projects.", style = MaterialTheme.typography.bodySmall) }
+        item { Text("Maps \u00A9 OpenStreetMap contributors, prepared by the Mapsforge and BRouter projects. US addresses from the National Address Database, the Census Bureau, and state and local governments through OpenAddresses and Overture Maps.", style = MaterialTheme.typography.bodySmall) }
     }
     maps.plan?.let { plan ->
-        val roads = plan.files.filter { it.name.startsWith("roads/") }
+        val roads = plan.files.filter { it.name.startsWith("roads/") }.sumOf { it.bytes }
+        val addresses = plan.files.filter { it.name.startsWith("addresses/") }.sumOf { it.bytes }
+        val map = plan.bytes - roads - addresses
         AlertDialog(maps::forgetPlan, { Button(maps::startDownload) { Text(if (plan.files.isEmpty()) "Add" else "Download") } },
             dismissButton = { TextButton(maps::forgetPlan) { Text("Cancel") } }, title = { Text(plan.region.name) },
-            text = { Text("${size(plan.bytes)} in all over Wi-Fi: " + listOfNotNull(if (plan.files.size > roads.size) "the map, ${size(plan.bytes - roads.sumOf { it.bytes })}" else null,
-                if (roads.isNotEmpty()) "the roads for directions, ${size(roads.sumOf { it.bytes })}" else null).joinToString(" and ").ifEmpty { "everything is here already" } +
-                ". The road files cover whole blocks of the map, so they reach past the border.") })
+            text = { Text("${size(plan.bytes)} in all over Wi-Fi: " + listOfNotNull(if (map > 0) "the map, ${size(map)}" else null,
+                if (addresses > 0) "house numbers, ${size(addresses)}" else null,
+                if (roads > 0) "the roads for directions, ${size(roads)}" else null).joinToString(", ").ifEmpty { "everything is here already" } + "." +
+                if (roads > 0) " The road files cover whole blocks of the map, so they reach past the border." else "") })
     }
     removing?.let { r ->
         AlertDialog({ removing = null }, { TextButton({ maps.delete(r); removing = null }) { Text("Delete") } },

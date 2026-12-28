@@ -71,6 +71,41 @@ class MapsTest {
         assertFalse(File(context.filesDir, "half.names").exists())
     }
 
+    @Test fun findsHouseNumbersInTheAddressRecords() = AddressBook(resource("rhode-island.addr")).use { book ->
+        val providence = GeoPoint(41.8236, -71.4222)
+        val newport = GeoPoint(41.4901, -71.3128)
+        fun find(text: String) = book.find(PlaceWords.search(text), providence, 5) { if (it == listOf("newport")) listOf(newport to 15_000.0) else emptyList() }
+        // The nearest one comes first, unless a town or ZIP code says which.
+        assertTrue(find("100 bellevue ave").first().let { it.kind == "address" && it.meters!! < 3_000 })
+        for (text in listOf("100 bellevue ave newport", "100 Bellevue Avenue, Newport, RI", "100 bellevue ave, 02840")) {
+            val place = find(text).first()
+            assertEquals("100 Bellevue Avenue" to "address", place.name to place.kind)
+            assertTrue(text, Geo.meters(place.at, newport) < 1_500)
+        }
+        // A direction can be left out, and a letter doesn't have to be in the records.
+        assertEquals("834B West Beach Road" to "address", find("834b beach rd").first().let { it.name to it.kind })
+        assertEquals("50 4th Street" to "about here, by number 51", find("50 fourth st").first().let { it.name to it.kind })
+        assertTrue(find("50 4th st").any { it.kind == "about here, by the numbers on this block" })
+        assertEquals("12 Saint Marys Road", find("12 st mary's").first().name)
+        assertTrue(find("99999 bellevue ave").isEmpty() && find("5 zzzz st").isEmpty() && find("bellevue ave").isEmpty())
+        assertTrue(AddressBook.sound(resource("rhode-island.addr")) && !AddressBook.sound(resource("andorra.map")))
+    }
+
+    @Test fun addsAddressesToAMapFromBefore() {
+        val path = "north-america/us/rhode-island"
+        File(context.getExternalFilesDir(null), "maps").let { dir -> resource("andorra.map").copyTo(File(dir, "north-america_us_rhode-island.map"), true) }
+        context.getSharedPreferences("maps", 0).edit().putString("regions", JSONObject().put(path, JSONObject().put("roads", JSONArray())).toString()).commit()
+        val store = MapStore(context, FakeServer(emptyMap(), mapOf("us/rhode-island.map" to 1L, "us/rhode-island.addr" to 2_400_000L)))
+        val region = store.regions().single()
+        assertTrue(store.lacksAddresses(region))
+        assertEquals(listOf("addresses/rhode-island.addr"), store.plan(region).files.map { it.name })
+        val file = resource("rhode-island.addr").copyTo(File(context.getExternalFilesDir(null), "maps/addresses/rhode-island.addr"), true)
+        assertFalse(store.lacksAddresses(region))
+        assertEquals(file, store.addresses(region))
+        store.delete(region)
+        assertFalse(file.exists())
+    }
+
     @Test fun plansRoutesForEachWayOfTraveling() {
         val roads = resource("andorra.map").parentFile!!
         MapReader(listOf(resource("andorra.map"))).use { reader ->

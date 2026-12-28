@@ -6,3 +6,4 @@ local.properties
 .kotlin/
 *.litertlm
 .cxx/
+__pycache__/

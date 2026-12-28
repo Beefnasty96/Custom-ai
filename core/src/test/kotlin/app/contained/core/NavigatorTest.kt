@@ -94,8 +94,19 @@ class MapRegionsTest {
     @Test fun understandsHowPeopleTypeAddresses() {
         assertEquals(listOf("north", "main", "street"), PlaceWords.of("N. Main St"))
         assertEquals(listOf("saint", "marys", "street"), PlaceWords.of("St Mary's St"))
-        assertEquals(PlaceWords.Search("100", listOf("bellevue", "avenue", "newport")), PlaceWords.search("100 Bellevue Ave, Newport, RI 02840"))
+        assertEquals(PlaceWords.Search("100", listOf("bellevue", "avenue", "newport"), 2840), PlaceWords.search("100 Bellevue Ave, Newport, RI 02840"))
         assertEquals(listOf("bellevue", "avenue") to listOf("newport"), PlaceWords.search("100 Bellevue Ave, Newport").withTown.first())
+        assertEquals(PlaceWords.Search("147-20", listOf("jamaica", "avenue")), PlaceWords.search("147-20 Jamaica Ave"))
+        assertEquals("w243n2387", PlaceWords.search("W243N2387 Deer Park Dr").house)
+        assertEquals(listOf(14720, 147), StreetWords.numbers("147-20"))
+        assertEquals(listOf(2432387), StreetWords.numbers("w243n2387"))
+        assertEquals(listOf(12), StreetWords.numbers("12b"))
+        assertEquals("5 avenue", StreetWords.key(PlaceWords.of("Fifth Ave")))
+        assertEquals(StreetWords.key(PlaceWords.of("N Saint Marys St")), StreetWords.key(PlaceWords.of("North St. Mary's Street")))
+        assertEquals(listOf("5th Avenue", "West 111th Street", "Saint Marys Street", "State Route 138", "22nd Street North"),
+            listOf("5 avenue", "west 111 street", "street marys street", "state route 138", "22 street north").map(StreetWords::show))
+        assertEquals("alaska.addr", MapRegion("north-america/us/alaska-1", false).addresses)
+        assertEquals(null, MapRegion("europe/andorra", false).addresses)
         assertEquals(GeoPoint(41.8, -71.4), Geo.parse("41.8, -71.4"))
     }
 }
