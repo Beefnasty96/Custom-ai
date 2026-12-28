@@ -19,8 +19,8 @@ android {
         applicationId = "app.contained"
         minSdk = 31
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release") } }
     }
@@ -44,9 +44,9 @@ android {
         jniLibs {
             // The AI chip opens its library as a file, so the libraries have to be unpacked at install.
             useLegacyPackaging = true
-            // Only what a Snapdragon 8 Gen 3 needs. The rest is for other chips and for building models, and fills 200 MB.
+            // Only what a Snapdragon 8 Gen 2 needs. The rest is for other chips and for building models, and fills 200 MB.
             excludes += listOf("**/libQnnDsp*.so", "**/libQnnGpu.so", "**/libQnnHtpPrepare.so",
-                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so")
+                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV75*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so")
         }
     }
     compileOptions {

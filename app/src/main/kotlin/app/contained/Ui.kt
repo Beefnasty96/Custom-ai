@@ -398,7 +398,7 @@ private fun CreateScreen(vm: MainViewModel) {
                 { vm.makePicture(prompt, size) }, { vm.download(size) }, vm::cancelPictureDownload)
             else if (!VideoMaker.supported) Text(MainViewModel.NO_VIDEO_CHIP)
             else Maker(length in vm.clipLengths, vm.videoDownload, vm.missingBytes(length), "video", free && prompt.isNotBlank(),
-                "Works offline and has no sound. Expect one to three minutes. Two to four sentences work best: who or what is there, what happens, how the camera moves, and the light.",
+                "Works offline and has no sound. Expect about a minute for 1 second and three to five minutes for 5 seconds. Two to four sentences work best: who or what is there, what happens, how the camera moves, and the light.",
                 { vm.makeVideo(prompt, length) }, { vm.download(length) }, vm::cancelVideoDownload)
         }
         items(vm.pictures, key = { it.file.name }) { p ->
@@ -452,7 +452,7 @@ private fun Clip(path: String) = AndroidView({ context ->
         setVideoPath(path)
         setOnPreparedListener { it.isLooping = true; start() }
     }
-}, Modifier.fillMaxWidth().aspectRatio(1.5f))
+}, Modifier.fillMaxWidth().aspectRatio(1.6f))
 
 @Composable
 private fun WebEditor(vm: MainViewModel, close: () -> Unit) = Column(
@@ -532,7 +532,7 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Use the graphics chip (experimental)")
-            Text("It can be faster, but on some phones, the S24 Ultra included, it can turn answers into nonsense. Switch it off if that happens.",
+            Text("It can be faster, but on some phones, the S23 Ultra included, it can turn answers into nonsense. Switch it off if that happens.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(vm.useGpu, vm::changeUseGpu)

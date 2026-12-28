@@ -4,7 +4,7 @@ An Android app that runs an open AI model on the phone, with or without a connec
 
 When the phone is online, the app can search the whole web through [Tavily](https://tavily.com), look things up on Wikipedia and in the Godot manual, open links, and read up on topics you name. It saves what it finds to the project's library, so it still has it offline. Search words are sent to those sites. The model, chats and library stay on the phone, and a switch turns the web off.
 
-**Create** makes pictures and short videos from a description, offline. Pictures use Bonsai Image 4B, a one-time 4.3 GB download, and 2.5 GB more for the larger size. Videos use LTX-Video on the phone's AI chip: 1 second at 768 × 512 is a 5.8 GB download, and 5 seconds at 512 × 320 is 3.3 GB more. They have no sound, and only work on phones with the Snapdragon 8 Gen 3 (SM8650), such as the Galaxy S24 Ultra. Pictures and videos are machine generated; say so when you share them.
+**Create** makes pictures and short videos from a description, offline. Pictures use Bonsai Image 4B, a one-time 4.3 GB download, and 2.5 GB more for the larger size. Videos use LTX-Video on the phone's AI chip: 1 second is a 5.5 GB download, and 5 seconds is 2.7 GB more. They are 512 × 320. They have no sound, and only work on phones with the Snapdragon 8 Gen 2 (SM8550), such as the Galaxy S23 Ultra. Pictures and videos are machine generated; say so when you share them.
 
 **Library > Learn from a video or recording** has the chat model listen to a video on the phone and look at its frames, then saves notes with times to the library. It reads files on the phone, not links to video sites.
 

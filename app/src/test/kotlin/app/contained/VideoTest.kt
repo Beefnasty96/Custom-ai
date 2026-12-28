@@ -16,7 +16,7 @@ class VideoTest {
     private val long = ClipLength.LONG.math
 
     @Test fun gridsMatchTheCompiledModels() {
-        assertEquals(1536, short.points)
+        assertEquals(640, short.points)
         assertEquals(2560, long.points)
         assertEquals(listOf(0), short.windows)
         assertEquals(listOf(0, 2, 4, 6, 8, 10, 12), long.windows)

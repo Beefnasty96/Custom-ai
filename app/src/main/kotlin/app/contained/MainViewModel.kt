@@ -706,7 +706,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun now() = System.currentTimeMillis()
 
     companion object {
-        const val NO_VIDEO_CHIP = "Videos need the Snapdragon 8 Gen 3 chip, the one in the Galaxy S24 Ultra. This phone has a different one."
+        const val NO_VIDEO_CHIP = "Videos need the Snapdragon 8 Gen 2 chip, the one in the Galaxy S23 Ultra. This phone has a different one."
         private const val TAG = "Contained"
         private const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."
         private const val PAGES_PER_QUESTION = 3
