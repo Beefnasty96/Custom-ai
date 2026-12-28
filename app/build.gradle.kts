@@ -19,8 +19,8 @@ android {
         applicationId = "app.contained"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 10
+        versionName = "0.10"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release") } }
     }
@@ -66,6 +66,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":brouter"))
     implementation(platform("androidx.compose:compose-bom:2025.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
@@ -78,6 +79,8 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
     // The video model was compiled with 2.50, so the older one ONNX Runtime asks for can't open it.
     implementation("com.qualcomm.qti:qnn-runtime:2.52.0")
+    implementation("org.mapsforge:mapsforge-map-android:0.25.0")
+    implementation("org.mapsforge:mapsforge-themes:0.25.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.29.0")

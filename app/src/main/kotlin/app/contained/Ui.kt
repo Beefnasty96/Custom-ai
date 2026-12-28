@@ -41,6 +41,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.contained.core.WebSource
+import app.contained.maps.MapScreen
 import app.contained.pictures.PictureSize
 import app.contained.videos.ClipLength
 import app.contained.videos.VideoMaker
@@ -52,7 +53,7 @@ import kotlinx.coroutines.withContext
 private fun modelUrl(size: String) =
     "https://huggingface.co/litert-community/gemma-4-$size-it-litert-lm/resolve/main/gemma-4-$size-it.litertlm?download=true"
 
-private enum class Screen { Chat, Library, Create, Settings }
+private enum class Screen { Chat, Library, Create, Maps, Settings }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,11 +66,12 @@ fun ContainedUi(vm: MainViewModel) {
         var showProjects by remember { mutableStateOf(false) }
         val snackbar = remember { SnackbarHostState() }
         LaunchedEffect(vm.notice) { vm.notice?.let { vm.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
+        LaunchedEffect(vm.maps.notice) { vm.maps.notice?.let { vm.maps.notice = null; snackbar.showSnackbar(it, withDismissAction = true) } }
         BackHandler(screen != Screen.Chat) { screen = Screen.Chat }
 
         Scaffold(
             topBar = {
-                TopAppBar(
+                if (screen != Screen.Maps) TopAppBar(
                     title = {
                         TextButton({ showProjects = true }) {
                             Text("${vm.project.name}  \u25BE", maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -94,7 +96,9 @@ fun ContainedUi(vm: MainViewModel) {
                         }
                     }
                     PrimaryTabRow(screen.ordinal) {
-                        Screen.entries.forEach { s -> Tab(screen == s, { screen = s }, text = { Text(s.name) }) }
+                        Screen.entries.forEach { s -> Tab(screen == s, { screen = s }) {
+                            Text(s.name, Modifier.padding(vertical = 14.dp), maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleSmall)
+                        } }
                     }
                 }
             },
@@ -105,6 +109,7 @@ fun ContainedUi(vm: MainViewModel) {
                     Screen.Chat -> if (vm.modelName == null) ModelSetup(vm) else ChatScreen(vm)
                     Screen.Library -> LibraryScreen(vm)
                     Screen.Create -> CreateScreen(vm)
+                    Screen.Maps -> MapScreen(vm.maps)
                     Screen.Settings -> SettingsScreen(vm)
                 }
             }

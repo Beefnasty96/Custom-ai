@@ -1,0 +1,1 @@
+The routing engine of [BRouter](https://github.com/abrensch/brouter), copied from commit a53f122 (26 December 2026) under the MIT license in `LICENSE`: its codec, util, expressions, mapaccess and core modules, without the tests, the updater and the tools that compare files. `Directions.java` is ours.

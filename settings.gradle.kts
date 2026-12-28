@@ -7,4 +7,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "contained"
 include(":core")
+include(":brouter")
 if (System.getenv("ANDROID_HOME") != null || file("local.properties").exists()) include(":app")

@@ -24,6 +24,8 @@ import app.contained.core.VideoNotes
 import app.contained.core.WebPlan
 import app.contained.core.WebQuery
 import app.contained.core.WebSource
+import app.contained.maps.MapServer
+import app.contained.maps.MapsModel
 import app.contained.pictures.PictureMaker
 import app.contained.pictures.PictureSize
 import app.contained.videos.ClipFile
@@ -38,6 +40,7 @@ import java.util.Date
 import java.util.UUID
 import kotlin.random.Random
 import org.json.JSONException
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -61,12 +64,15 @@ class ContainedApp : Application() {
     var watcher: Watcher? = null
     var condenser: (suspend (question: String) -> String)? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    var mapServer = MapServer()
+    val maps by lazy { MapsModel(this, scope, mapServer) }
 
     val saving = Dispatchers.IO.limitedParallelism(1)
 
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(this)
+        AndroidGraphicFactory.createInstance(this)
     }
 }
 
@@ -119,6 +125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var useWeb by mutableStateOf(prefs.getBoolean("useWeb", true)); private set
     var useLibrary by mutableStateOf(prefs.getBoolean("useLibrary", true)); private set
     val backend: String get() = engine.backendName
+    val maps = contained.maps
 
     init {
         viewModelScope.launch(Dispatchers.IO) { modelDir.listFiles { f -> f.extension == "part" }?.forEach { it.delete() } }

@@ -7,3 +7,6 @@
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp)**, MIT, runs the text encoder.
 - **[ONNX Runtime](https://github.com/microsoft/onnxruntime)**, copyright Microsoft Corporation, MIT, runs the video model.
 - **Qualcomm AI Engine Direct runtime** (`com.qualcomm.qti:qnn-runtime`), copyright Qualcomm Technologies, Inc., under Qualcomm's own license. It is included in the app in object form only. It is not open source, and its license covers use inside this app, not separate redistribution.
+- **Map data**, (c) OpenStreetMap contributors, under the [Open Database License](https://opendatacommons.org/licenses/odbl/). The app downloads maps prepared by [Mapsforge](https://download.mapsforge.org/) and road files prepared by [BRouter](https://brouter.de/). `app/src/test/resources/maps/` holds a small map of Andorra for the tests, made from the extract in GraphHopper's repository.
+- **[Mapsforge](https://github.com/mapsforge/mapsforge)**, LGPL v3 with the requirements of its sections 4(d) and 4(e) waived, draws the maps.
+- **[BRouter](https://github.com/abrensch/brouter)**, copyright BRouter contributors, MIT, plans the routes. Its engine is in `brouter/`, and the travel profiles in `app/src/main/assets/routing/` are its own, with changes noted in the files.

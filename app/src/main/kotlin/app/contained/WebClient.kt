@@ -126,7 +126,7 @@ open class WebClient(private val context: Context) {
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.9 (Android offline assistant)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.10 (Android offline assistant)")
             headers.forEach(connection::setRequestProperty)
             if (send != null) {
                 connection.doOutput = true
