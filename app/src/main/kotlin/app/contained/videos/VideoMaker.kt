@@ -7,6 +7,7 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.os.Build
 import android.system.Os
+import android.util.Log
 import app.contained.ModelDownload
 import app.contained.ModelFile
 import java.io.File
@@ -34,7 +35,7 @@ enum class ClipLength(val label: String, internal val math: VideoMath, internal 
 class VideoMaker(private val context: Context, private val model: ModelDownload) {
     @Volatile var stopped = false
 
-    fun make(prompt: String, length: ClipLength, seed: Long, onStep: (String) -> Unit, onFrame: (IntArray) -> Unit) {
+    fun make(prompt: String, length: ClipLength, seed: Long, careful: Boolean, onStep: (String) -> Unit, onFrame: (IntArray) -> Unit) {
         for (name in context.assets.list("videos").orEmpty().filter { it.endsWith(".onnx") }) {
             context.assets.open("videos/$name").use { from -> File(model.dir, name).outputStream().use(from::copyTo) }
         }
@@ -44,7 +45,7 @@ class VideoMaker(private val context: Context, private val model: ModelDownload)
         check()
         // The AI chip's own code is found through this. It has to be set before the chip is first used.
         Os.setenv("ADSP_LIBRARY_PATH", context.applicationInfo.nativeLibraryDir, true)
-        ClipPainter(length.math, scale.getJSONArray("mean").floats(), scale.getJSONArray("spread").floats(), length.together, ::check) { part ->
+        ClipPainter(length.math, scale.getJSONArray("mean").floats(), scale.getJSONArray("spread").floats(), length.together && !careful, ::check) { part ->
             OrtSession.SessionOptions().use { options ->
                 options.addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst"))
                 OrtEnvironment.getEnvironment().createSession(File(model.dir, (if (part == "decoder") part else length.painter + part) + ".onnx").path, options)
@@ -119,7 +120,7 @@ class ClipPainter(
     }
 
     private inner class Painter : AutoCloseable {
-        private var whole = if (together) try { open("") } catch (_: OrtException) { null } else null
+        private var whole = if (together) try { open("") } catch (e: OrtException) { Log.w("Contained", "all parts at once", e); null } else null
 
         fun run(given: Map<String, OnnxTensor>): FloatArray {
             whole?.let { all ->

@@ -127,9 +127,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val backend: String get() = engine.backendName
     val maps = contained.maps
 
+    private val trouble = Trouble(getApplication())
+    /** Why the last picture or video didn't work. */
+    var problem by mutableStateOf<Trouble.Report?>(null)
+
     init {
         viewModelScope.launch(Dispatchers.IO) { modelDir.listFiles { f -> f.extension == "part" }?.forEach { it.delete() } }
         load(project)
+        viewModelScope.launch(Dispatchers.IO) { trouble.leftover()?.let { withContext(Dispatchers.Main) { problem = it } } }
     }
 
     /** Everything a question in this project can draw on. */
@@ -687,25 +692,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         longTask("Making the video") { film(prompt.trim(), length) { working = it }; null }
     }
 
-    private suspend fun draw(prompt: String, size: PictureSize, onStep: (String) -> Unit) = create(onStep) { home, step ->
+    private suspend fun draw(prompt: String, size: PictureSize, onStep: (String) -> Unit) = create(Trouble.PICTURE, onStep) { home, step ->
         home.add(contained.pictureMaker.make(prompt, size, Random.nextLong(), step), prompt)
     }
 
-    private suspend fun film(prompt: String, length: ClipLength, onStep: (String) -> Unit) = create(onStep) { home, step ->
+    private suspend fun film(prompt: String, length: ClipLength, onStep: (String) -> Unit) = create(Trouble.VIDEO, onStep) { home, step ->
         home.add("mp4", prompt) { file ->
-            ClipFile(file, length.math.width, length.math.height).use { clip ->
-                contained.videoMaker.make(prompt, length, Random.nextLong(), step, clip::add)
-                clip.finish()
-            }
+            // Opened at the first frame, so the phone's encoder isn't held while the filming goes on.
+            var clip: ClipFile? = null
+            try {
+                contained.videoMaker.make(prompt, length, Random.nextLong(), trouble.careful, step) { frame ->
+                    (clip ?: ClipFile(file, length.math.width, length.math.height).also { clip = it }).add(frame)
+                }
+                step("Saving the video")
+                clip!!.finish()
+            } finally { clip?.close() }
         }
     }
 
-    private suspend fun create(onStep: (String) -> Unit, make: (PictureStore, (String) -> Unit) -> Picture): Picture {
+    private suspend fun create(kind: String, onStep: (String) -> Unit, make: (PictureStore, (String) -> Unit) -> Picture): Picture {
         val home = pictureStore
-        onStep("Making room in memory")
-        engine.unload()
-        if (stopAsked) throw CancellationException()
-        val made = make(home) { if (!stopAsked) onStep(it) }
+        withContext(Dispatchers.Main) { problem = null }
+        val made = try {
+            trouble.step(kind, "Making room in memory")
+            onStep("Making room in memory")
+            engine.unload()
+            if (stopAsked) throw CancellationException()
+            make(home) { trouble.step(kind, it); if (!stopAsked) onStep(it) }.also { trouble.done() }
+        } catch (e: CancellationException) {
+            trouble.done()
+            throw e
+        } catch (e: Throwable) {
+            // Missing chip software and full memory aren't exceptions, and would close the app.
+            if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
+            Log.w(TAG, kind, e)
+            val report = trouble.failed(kind, e)
+            withContext(Dispatchers.Main) { problem = report }
+            throw UnreadableDocument(report.summary)
+        }
         withContext(Dispatchers.Main) { pictures = listOf(made) + pictures }
         return made
     }
@@ -740,7 +764,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 if (stopAsked) answer("Stopped.") else throw e
             } catch (e: Exception) {
-                answer("The $kind didn't work: ${e.message ?: e.javaClass.simpleName}")
+                answer((e as? UnreadableDocument)?.message?.plus(" The Create tab has the details.") ?: "The $kind didn't work: ${e.message ?: e.javaClass.simpleName}")
                 Log.w(TAG, kind, e)
             } finally {
                 draftReply = null

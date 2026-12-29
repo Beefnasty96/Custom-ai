@@ -11,6 +11,8 @@ std::vector<float> read_text(const std::string &path, const std::string &text, i
 
     llama_model_params with = llama_model_default_params();
     with.n_gpu_layers = 0;
+    // Rearranging the weights for speed would keep a second 2.9 GB copy in memory. Read from the file, Android can let go of them.
+    with.use_extra_bufts = false;
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model(llama_model_load_from_file(path.c_str(), with), llama_model_free);
     if (!model) throw std::runtime_error("The text model couldn't be opened.");
     const llama_vocab *vocab = llama_model_get_vocab(model.get());

@@ -436,13 +436,28 @@ private fun CreateScreen(vm: MainViewModel) {
                 if (video) ClipLength.entries.forEach { l -> FilterChip(length == l, { length = l }, { Text(l.label) }) }
                 else PictureSize.entries.forEach { s -> FilterChip(size == s, { size = s }, { Text(s.label) }) }
             }
-            if (!video) Maker(size in vm.pictureSizes, vm.pictureDownload, vm.missingBytes(size), "picture", free && prompt.isNotBlank(),
+            if (!video) Maker(prompt.isBlank(), size in vm.pictureSizes, vm.pictureDownload, vm.missingBytes(size), "picture", free && prompt.isNotBlank(),
                 "Works offline. Expect a minute or two for a quick one and several for a detailed one. The chat model loads again afterwards.",
                 { vm.makePicture(prompt, size) }, { vm.download(size) }, vm::cancelPictureDownload)
             else if (!VideoMaker.supported) Text(MainViewModel.NO_VIDEO_CHIP)
-            else Maker(length in vm.clipLengths, vm.videoDownload, vm.missingBytes(length), "video", free && prompt.isNotBlank(),
+            else Maker(prompt.isBlank(), length in vm.clipLengths, vm.videoDownload, vm.missingBytes(length), "video", free && prompt.isNotBlank(),
                 "Works offline and has no sound. Expect about a minute for 1 second and three to five minutes for 5 seconds. Two to four sentences work best: who or what is there, what happens, how the camera moves, and the light.",
                 { vm.makeVideo(prompt, length) }, { vm.download(length) }, vm::cancelVideoDownload)
+        }
+        vm.problem?.let { p ->
+            item {
+                val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(p.summary)
+                        Text("Copy the details and paste them to Claude to get it fixed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row {
+                            TextButton({ clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Contained", p.summary + "\n\n" + p.details)) }) { Text("Copy details") }
+                            TextButton({ vm.problem = null }) { Text("Close") }
+                        }
+                    }
+                }
+            }
         }
         items(vm.pictures, key = { it.file.name }) { p ->
             Column(Modifier.clickable { viewing = p }) {
@@ -468,11 +483,12 @@ private fun CreateScreen(vm: MainViewModel) {
 
 /** The button that makes a picture or video, or the one-time download it needs first. */
 @Composable
-private fun Maker(ready: Boolean, download: ModelDownload.Progress?, missing: Long, kind: String, free: Boolean, advice: String,
+private fun Maker(needsWords: Boolean, ready: Boolean, download: ModelDownload.Progress?, missing: Long, kind: String, free: Boolean, advice: String,
     make: () -> Unit, start: () -> Unit, cancel: () -> Unit) {
     when {
         ready -> {
             Button(make, Modifier.fillMaxWidth(), enabled = free) { Text("Make $kind") }
+            if (needsWords) Text("Describe the $kind above first.", style = MaterialTheme.typography.bodySmall)
             Text(advice, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         download != null -> {
