@@ -2,6 +2,7 @@ package app.contained
 
 import app.contained.videos.ClipFile
 import app.contained.videos.ClipLength
+import app.contained.videos.ClipPainter
 import app.contained.videos.FrameJoiner
 import app.contained.videos.VideoMath
 import java.nio.ByteBuffer
@@ -10,7 +11,12 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class VideoTest {
     private val short = ClipLength.SHORT.math
     private val long = ClipLength.LONG.math
@@ -69,5 +75,30 @@ class VideoTest {
         assertEquals(0.0, noise.average(), 0.02)
         assertEquals(1.0, noise.sumOf { it * it.toDouble() } / noise.size, 0.02)
         assertTrue(noise.all { it.isFinite() })
+    }
+
+    /** The stand-ins carry the names of the real files, so a name the app gets wrong fails here too. */
+    @Test fun handsTheModelsPartsWhatTheyAskFor() {
+        fun film(refuse: String?): Pair<List<IntArray>, List<String>> {
+            val opened = mutableListOf<String>()
+            val frames = mutableListOf<IntArray>()
+            var refused = false
+            val painter = ClipPainter(ClipLength.SHORT.math, FloatArray(128), FloatArray(128) { 1f }, refuse != "all", {}) { part ->
+                opened += part
+                if (part == refuse && !refused) { refused = true; throw ai.onnxruntime.OrtException("full") }
+                val name = "videos/" + (if (part == "decoder") part else "short$part") + ".onnx"
+                ai.onnxruntime.OrtEnvironment.getEnvironment().createSession(javaClass.classLoader!!.getResourceAsStream(name)!!.readBytes())
+            }
+            painter.paint(FloatArray(10 * ClipPainter.WORD_SIZE) { it % 7 * 0.1f }, 5, {}, frames::add)
+            return frames to opened
+        }
+        val (kept, once) = film(null)
+        assertEquals(25, kept.size)
+        assertEquals(listOf("0", "1", "2", "3", "decoder"), once)
+        for (refuse in listOf("2", "all")) {
+            val (frames, opened) = film(refuse)
+            assertTrue(opened.size > 32)
+            kept.zip(frames).forEach { (a, b) -> assertArrayEquals(a, b) }
+        }
     }
 }

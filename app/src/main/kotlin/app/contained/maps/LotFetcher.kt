@@ -21,7 +21,7 @@ open class LotServer {
         try {
             connection.connectTimeout = 20_000
             connection.readTimeout = 90_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.13 (Android; offline maps)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.14 (Android; offline maps)")
             if (connection.responseCode != 200) throw IOException("HTTP ${connection.responseCode} from ${connection.url.host}")
             val answer = JSONObject(connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
             // These servers say 200 also when something went wrong.

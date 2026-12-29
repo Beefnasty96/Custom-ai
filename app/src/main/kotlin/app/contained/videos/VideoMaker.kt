@@ -64,8 +64,8 @@ class VideoMaker(private val context: Context, private val model: ModelDownload)
 }
 
 /**
- * The steps from words to frames. [open] gives a piece of the model: "decoder", the painter's parts "0" to "3", or "" for all four
- * parts in one. All four are quicker, but if they don't fit on the chip [together], the parts take turns.
+ * The steps from words to frames. [open] gives a piece of the model: "decoder", or the painter's parts "0" to "3".
+ * Keeping all four parts on the chip is quicker, but if they don't fit [together], they take turns.
  */
 class ClipPainter(
     private val math: VideoMath, private val mean: FloatArray, private val spread: FloatArray,
@@ -81,11 +81,11 @@ class ClipPainter(
             val (cosines, sines) = math.positions()
             val count = words.size / WORD_SIZE
             val fixed = mapOf(
-                "caption" to tensor(words.copyOf(WORDS * WORD_SIZE), WORDS, WORD_SIZE),
+                "caption_full" to tensor(words.copyOf(WORDS * WORD_SIZE), WORDS, WORD_SIZE),
                 // Empty places in the description are pushed far down so the model ignores them.
-                "mask" to tensor(FloatArray(WORDS) { if (it < count) 0f else -10_000f }, 1, WORDS),
-                "cos" to tensor(cosines, math.points, VideoMath.ANGLES),
-                "sin" to tensor(sines, math.points, VideoMath.ANGLES),
+                "mask_full" to tensor(FloatArray(WORDS) { if (it < count) 0f else -10_000f }, 1, WORDS),
+                "cos_full" to tensor(cosines, math.points, VideoMath.ANGLES),
+                "sin_full" to tensor(sines, math.points, VideoMath.ANGLES),
             )
             try {
                 val steps = VideoMath.STEPS
@@ -94,7 +94,7 @@ class ClipPainter(
                     onStep("Filming, step ${k + 1} of ${steps.lastIndex}")
                     val change = tensor(latent, math.points, VideoMath.DEPTH).use { now ->
                         tensor(math.progress(steps[k]), math.points, 256).use { left ->
-                            painter.run(fixed + mapOf("latent" to now, "t_freq" to left))
+                            painter.run(fixed + mapOf("latent_full" to now, "t_freq_full" to left))
                         }
                     }
                     for (i in latent.indices) latent[i] += (steps[k + 1] - steps[k]) * change[i]
@@ -112,7 +112,7 @@ class ClipPainter(
             for (start in math.windows) {
                 check()
                 val video = tensor(math.window(ready, start), 1, VideoMath.DEPTH, VideoMath.WINDOW, math.rows, math.columns).use { z ->
-                    tensor(floatArrayOf(VideoMath.DECODE_AT), 1).use { at -> decoder.run(mapOf("z" to z, "temb" to at)).use { floats(it) } }
+                    tensor(floatArrayOf(VideoMath.DECODE_AT), 1).use { at -> decoder.run(mapOf("z_full" to z, "temb_full" to at)).use { floats(it) } }
                 }
                 joiner.add(video, last = start == math.windows.last())
             }
@@ -120,20 +120,27 @@ class ClipPainter(
     }
 
     private inner class Painter : AutoCloseable {
-        private var whole = if (together) try { open("") } catch (e: OrtException) { Log.w("Contained", "all parts at once", e); null } else null
+        private val kept = mutableListOf<OrtSession>()
+
+        init {
+            if (together) try { repeat(PARTS) { check(); kept += open("$it") } } catch (e: OrtException) { takeTurns(e) } catch (e: Throwable) { close(); throw e }
+        }
 
         fun run(given: Map<String, OnnxTensor>): FloatArray {
-            whole?.let { all ->
-                try { return all.run(given).use { floats(it) } } catch (_: OrtException) { close() }
-            }
+            if (kept.isNotEmpty()) try { return pass(given) { k, use -> use(kept[k]) } } catch (e: OrtException) { takeTurns(e) }
+            return pass(given) { k, use -> open("$k").use(use) }
+        }
+
+        /** Hands what each part makes to the next one. */
+        private fun pass(given: Map<String, OnnxTensor>, with: (Int, (OrtSession) -> Unit) -> Unit): FloatArray {
             val known = given.toMutableMap()
             val results = mutableListOf<OrtSession.Result>()
             try {
                 for (k in 0 until PARTS) {
                     check()
-                    open("$k").use { part ->
+                    with(k) { part ->
                         val result = part.run(known.filterKeys { it in part.inputNames }).also(results::add)
-                        for ((name, value) in result) known[name] = value as OnnxTensor
+                        for ((name, value) in result) known[if (name == "x_out") "x" else name] = value as OnnxTensor
                     }
                 }
                 return floats(results.last())
@@ -142,7 +149,9 @@ class ClipPainter(
             }
         }
 
-        override fun close() { whole?.close(); whole = null }
+        private fun takeTurns(why: OrtException) { Log.w("Contained", "all parts at once", why); close() }
+
+        override fun close() { kept.forEach { it.close() }; kept.clear() }
     }
 
     private fun tensor(values: FloatArray, vararg shape: Int): OnnxTensor {
