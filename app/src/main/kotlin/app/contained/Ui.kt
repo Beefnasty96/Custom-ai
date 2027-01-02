@@ -13,6 +13,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -107,7 +108,7 @@ fun ContainedUi(vm: MainViewModel) {
         ) { pad ->
             Box(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
                 when (screen) {
-                    Screen.Chat -> if (vm.modelName == null) ModelSetup(vm) else ChatScreen(vm)
+                    Screen.Chat -> if (vm.project.roleplay && !vm.storyReady) StorySetup(vm) else if (vm.modelName == null && !vm.project.roleplay) ModelSetup(vm) else ChatScreen(vm)
                     Screen.Library -> LibraryScreen(vm)
                     Screen.Create -> CreateScreen(vm)
                     Screen.Maps -> MapScreen(vm.maps)
@@ -129,6 +130,19 @@ private fun ModelSetup(vm: MainViewModel) = Column(
     Text("Your browser downloads the model and you hand it over once. After that the AI runs on this phone, with or without a connection.")
     ModelButtons(vm)
     Text("You can add documents in Library before the model is ready.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun StorySetup(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LaunchedEffect(vm.storyDownload != null) { do { vm.checkMakers(); delay(2_000) } while (vm.storyDownload != null) }
+    Text("Roleplay model", style = MaterialTheme.typography.headlineSmall)
+    Text("Roleplay projects use a model of their own, Stheno 8B. It's made for stories and roleplay and can be explicit. It makes things up, so keep using your other projects for facts.")
+    val d = vm.storyDownload
+    if (d != null) {
+        Text("Downloading: ${gigabytes(d.done)} of ${gigabytes(d.total)}." + if (d.waiting) " Waiting for Wi-Fi." else " You can leave the app.")
+        LinearProgressIndicator({ d.done.toFloat() / d.total }, Modifier.fillMaxWidth())
+        TextButton(vm::cancelStoryDownload) { Text("Cancel download") }
+    } else Button(vm::downloadStory, Modifier.fillMaxWidth()) { Text("Download over Wi-Fi, ${gigabytes(vm.storyBytes)}") }
 }
 
 @Composable
@@ -165,7 +179,7 @@ private fun ChatScreen(vm: MainViewModel) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (count == 0) item {
-                Text("Ask anything. When your library covers it, the answer uses your documents.",
+                Text(if (vm.project.roleplay) "Say or do something to start. Who the AI plays is under Settings. Nothing here goes online." else "Ask anything. When your library covers it, the answer uses your documents.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(vm.chat.messages) { Bubble(it, vm) }
@@ -181,13 +195,13 @@ private fun ChatScreen(vm: MainViewModel) {
                 TextButton(vm::removePhoto) { Text("Remove photo") }
             }
         }
-        Row(Modifier.padding(horizontal = 12.dp)) {
+        if (!vm.project.roleplay) Row(Modifier.padding(horizontal = 12.dp)) {
             FilterChip(vm.useWeb, { vm.changeUseWeb(!vm.useWeb) }, { Text(if (vm.useWeb) "Web on" else "Web off") })
         }
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 6)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                TextButton({ pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                if (!vm.project.roleplay) TextButton({ pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     enabled = !vm.busy) { Text("Photo") }
                 if (vm.busy) OutlinedButton(vm::stop) { Text("Stop") }
                 else Button({ vm.send(input); input = "" }, enabled = input.isNotBlank()) { Text("Send") }
@@ -211,7 +225,7 @@ private fun Bubble(message: ChatMessage, vm: MainViewModel?) {
                     Text("Searched: ${message.sources.joinToString()}", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (!mine && vm != null) TextButton({ vm.keepForever(message.text) }, contentPadding = PaddingValues(0.dp)) {
+                if (!mine && vm != null && !vm.project.roleplay) TextButton({ vm.keepForever(message.text) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Save to library")
                 }
             }
@@ -293,21 +307,35 @@ private fun ProjectList(vm: MainViewModel, close: () -> Unit) = ModalBottomSheet
         }
         item { Button({ renaming = false; naming = "" }, Modifier.fillMaxWidth().padding(16.dp)) { Text("New project") } }
     }
-    naming?.let { name ->
-        AlertDialog({ naming = null }, {
-            TextButton({
-                if (renaming) vm.renameProject(name) else { vm.createProject(name); close() }
-                naming = null
-            }, enabled = name.isNotBlank()) { Text(if (renaming) "Rename" else "Create") }
-        }, dismissButton = { TextButton({ naming = null }) { Text("Cancel") } },
-            title = { Text(if (renaming) "Rename project" else "New project") },
-            text = { OutlinedTextField(name, { naming = it }, label = { Text("Name") }, singleLine = true) })
+    naming?.let { was ->
+        ProjectNameDialog(was, renaming, { naming = null }) { name, roleplay ->
+            if (renaming) vm.renameProject(name) else { vm.createProject(name, roleplay); close() }
+            naming = null
+        }
     }
     deleting?.let { p ->
         AlertDialog({ deleting = null }, { TextButton({ vm.deleteProject(p); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
             title = { Text("Delete ${p.name}?") }, text = { Text("Its chats and its own files are erased from this phone. The library for every project stays. This can't be undone.") })
     }
+}
+
+@Composable
+internal fun ProjectNameDialog(was: String, renaming: Boolean, cancel: () -> Unit, done: (name: String, roleplay: Boolean) -> Unit) {
+    var name by remember { mutableStateOf(was) }
+    var roleplay by remember { mutableStateOf(false) }
+    AlertDialog(cancel, { TextButton({ done(name, roleplay) }, enabled = name.isNotBlank()) { Text(if (renaming) "Rename" else "Create") } },
+        dismissButton = { TextButton(cancel) { Text("Cancel") } },
+        title = { Text(if (renaming) "Rename project" else "New project") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                if (!renaming) Row(Modifier.toggleable(roleplay) { roleplay = it }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(roleplay, null)
+                    Text("Adult roleplay. I'm 18 or older.", Modifier.padding(start = 12.dp))
+                }
+            }
+        })
 }
 
 @Composable
@@ -583,8 +611,8 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
         supportingText = { Text(vm.keyStatus ?: "Web search works without one, up to a limit. A free key from tavily.com allows about 1,000 searches a month.") })
     if (key.trim() != vm.searchKey) Button({ vm.changeSearchKey(key); key = key.trim() }) { Text(if (key.isBlank()) "Remove key" else "Save and check key") }
     else if (key.isNotBlank()) OutlinedButton(vm::checkSearchKey) { Text("Check key") }
-    OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("How the AI should behave in ${vm.project.name}") }, minLines = 3, maxLines = 8)
-    Button({ vm.changeInstructions(draft); draft = vm.project.instructions; vm.notice = "Saved." }, enabled = draft != vm.project.instructions) { Text("Save") }
+    OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text(if (vm.project.roleplay) "Who the AI plays, and the scene" else "How the AI should behave in ${vm.project.name}") }, minLines = 3, maxLines = 8)
+    Button({ vm.changeInstructions(draft); if (!vm.project.roleplay) draft = vm.project.instructions }, enabled = draft != vm.project.instructions) { Text("Save") }
     HorizontalDivider()
     Text("Model", style = MaterialTheme.typography.titleMedium)
     Text(vm.modelName ?: "None yet")
@@ -605,6 +633,12 @@ private fun SettingsScreen(vm: MainViewModel) = Column(
         Text("Made with LTX-Video by Lightricks. Its license asks you to say that a video is AI-made when you share it, and not to use it to deceive or harm anyone.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(vm::deleteVideoModel, enabled = !vm.busy && vm.working == null) { Text("Remove the video model to free space") }
+        HorizontalDivider()
+    }
+    if (vm.storyReady) {
+        Text("Roleplay", style = MaterialTheme.typography.titleMedium)
+        Text("Uses L3 8B Stheno v3.2 by Sao10K, for noncommercial use only. Built with Meta Llama 3.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(vm::deleteStoryModel, enabled = !vm.busy && vm.working == null) { Text("Remove the roleplay model to free space") }
         HorizontalDivider()
     }
     if (vm.pictureSizes.isNotEmpty()) {

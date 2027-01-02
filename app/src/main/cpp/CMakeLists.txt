@@ -29,12 +29,14 @@ FetchContent_Declare(llama GIT_REPOSITORY https://github.com/ggml-org/llama.cpp 
 FetchContent_MakeAvailable(llama)
 
 if(ANDROID)
-    add_library(contained_text SHARED jni.cpp text_reader.cpp)
+    add_library(contained_text SHARED jni.cpp text_reader.cpp story_teller.cpp)
     target_link_options(contained_text PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")
 else()
     # For trying the text model on a computer: read_text <gguf> <text> <output file>
     add_executable(read_text host_main.cpp text_reader.cpp)
     target_link_libraries(read_text PRIVATE llama)
+    add_executable(story host_story.cpp story_teller.cpp)
+    target_link_libraries(story PRIVATE llama)
     return()
 endif()
 target_link_libraries(contained_text PRIVATE llama)

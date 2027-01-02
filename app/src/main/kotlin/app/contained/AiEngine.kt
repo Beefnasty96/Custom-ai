@@ -1,5 +1,6 @@
 package app.contained
 
+import android.app.ActivityManager
 import android.content.Context
 import app.contained.core.Turn
 import com.google.ai.edge.litertlm.ActivationDataType
@@ -93,14 +94,30 @@ class AiEngine(private val context: Context) {
         }
     }
 
+    @Volatile private var teller: StoryTeller? = null
+
+    /** A turn of a roleplay, from its own [model]. Only one model is in memory at a time. */
+    suspend fun story(model: File, instructions: String, turns: List<Turn>, onText: (String) -> Unit) = mutex.withLock {
+        stopped = false
+        val ready = teller ?: run {
+            release()
+            val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+            StoryTeller(model, rearrange = memory.availMem > model.length() + 2_500_000_000L).also { teller = it }
+        }
+        if (!stopped) ready.reply(instructions, turns) { if (!stopped) onText(it) }
+    }
+
     fun stop() {
         stopped = true
+        // Closing waits for the lock, so a teller found here while it replies is still open.
+        if (mutex.isLocked) teller?.stop()
         runCatching { active?.cancelProcess() }
     }
 
     suspend fun unload() = mutex.withLock { release() }
 
     private fun release() {
+        teller.also { teller = null }?.close()
         engine?.close()
         engine = null
         loadedFor = null

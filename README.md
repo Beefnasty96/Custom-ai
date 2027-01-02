@@ -14,6 +14,8 @@ When the phone is online, the app can search the whole web through [Tavily](http
 
 **Property lines** cover the Michigan counties that publish their records openly. The phone gets a county straight from that county's own public server, once, over Wi-Fi. After that the lines are on the map when you zoom in, and tapping a lot shows its owner, address, size and parcel number. Some counties publish the lines without owners. The records are only as good and as recent as the county's, and the lines are not a survey. `app/src/main/assets/lots-michigan.json` lists every source.
 
+Roleplay projects, for adults, use a model of their own: [L3-8B-Stheno-v3.2](https://huggingface.co/Sao10K/L3-8B-Stheno-v3.2), a 4.9 GB download. They are text only, stay on the phone, don't use the web or the library, and keep to fictional adult characters.
+
 ## Install
 
 1. In the phone's browser, download [Contained.apk](https://github.com/Beefnasty96/Custom-ai/raw/downloads/Contained.apk) and open it.

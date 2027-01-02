@@ -23,7 +23,7 @@ open class MapServer {
             connection.requestMethod = method
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "ContainedApp/0.14 (Android; offline maps)")
+            connection.setRequestProperty("User-Agent", "ContainedApp/0.15 (Android; offline maps)")
             if (method == "HEAD") connection.setRequestProperty("Accept-Encoding", "identity")
             range?.let { connection.setRequestProperty("Range", it) }
             return read(connection)

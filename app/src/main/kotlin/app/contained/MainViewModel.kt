@@ -17,6 +17,7 @@ import androidx.lifecycle.viewModelScope
 import app.contained.core.Condenser
 import app.contained.core.PictureRequest
 import app.contained.core.PromptBuilder
+import app.contained.core.Roleplay
 import app.contained.core.SearchIndex
 import app.contained.core.Turn
 import app.contained.core.UnreadableDocument
@@ -58,10 +59,12 @@ class ContainedApp : Application() {
     val engine by lazy { AiEngine(this) }
     val pictureModel by lazy { ModelDownload(this, "picture-model", "Contained picture model") }
     val videoModel by lazy { ModelDownload(this, "video-model", "Contained video model") }
+    val storyModel by lazy { ModelDownload(this, "story-model", "Contained roleplay model") }
     val videoMaker by lazy { VideoMaker(this, videoModel) }
     val pictureMaker by lazy { PictureMaker(this, pictureModel) }
     /** Set by tests, which have no model to watch with. */
     var watcher: Watcher? = null
+    var storyteller: ((scene: String, turns: List<Turn>, onText: (String) -> Unit) -> Unit)? = null
     var condenser: (suspend (question: String) -> String)? = null
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     var mapServer = MapServer()
@@ -115,6 +118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var pictureSizes by mutableStateOf(emptySet<PictureSize>()); private set
     var pictureDownload by mutableStateOf<ModelDownload.Progress?>(null); private set
     var clipLengths by mutableStateOf(emptySet<ClipLength>()); private set
+    var storyDownload by mutableStateOf<ModelDownload.Progress?>(null); private set
     var videoDownload by mutableStateOf<ModelDownload.Progress?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var photo by mutableStateOf<File?>(null); private set
@@ -125,6 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var useWeb by mutableStateOf(prefs.getBoolean("useWeb", true)); private set
     var useLibrary by mutableStateOf(prefs.getBoolean("useLibrary", true)); private set
     val backend: String get() = engine.backendName
+    var storyReady by mutableStateOf(contained.storyModel.ready(listOf(StoryTeller.FILE))); private set
     val maps = contained.maps
 
     private val trouble = Trouble(getApplication())
@@ -161,9 +166,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         load(p)
     }
 
-    fun createProject(name: String) {
+    fun createProject(name: String, roleplay: Boolean = false) {
         if (name.isBlank() || !free()) return
-        val p = store.create(name.trim())
+        val p = store.create(name.trim(), roleplay)
         keep(projects + p)
         openProject(p)
     }
@@ -369,6 +374,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Chat
 
     fun send(question: String) {
+        if (project.roleplay) { play(question.trim()); return }
         val model = findModel() ?: return
         val text = question.trim()
         if (text.isEmpty() || busy) return
@@ -423,6 +429,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     notice = "The graphics chip couldn't run this model, so the app went back to the main processor."
                 }
                 condenseSoon()
+            }
+        }
+    }
+
+    /** One turn of a roleplay. It uses nothing but the scene and this chat: no web, library or pictures. */
+    private fun play(text: String) {
+        if (text.isEmpty() || busy || !storyReady) return
+        if (working != null) { notice = "Wait for the current work to finish first."; return }
+        if (!Roleplay.adultsOnly(text) || !Roleplay.adultsOnly(project.instructions)) { notice = ADULTS_ONLY; return }
+        busy = true
+        stopAsked = false
+        phase = ""
+        draftReply = ""
+        val asked = chat.copy(messages = chat.messages + ChatMessage(true, text), updatedAt = now())
+        val scene = Roleplay.instructions(project.instructions)
+        keepChat(asked)
+        viewModelScope.launch {
+            var unfit = false
+            try {
+                withContext(Dispatchers.Default) {
+                    pauseCondensing()
+                    val turns = Roleplay.window(asked.messages.map { Turn(it.fromUser, it.text) })
+                    val hear: (String) -> Unit = { if (Roleplay.adultsOnly(it)) draftReply = it else { unfit = true; engine.stop() } }
+                    val stand = contained.storyteller
+                    if (stand != null) stand(scene, turns, hear)
+                    else if (!stopAsked) engine.story(File(contained.storyModel.dir, StoryTeller.FILE.name), scene, turns, hear)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("The model stopped: ${e.message ?: e.javaClass.simpleName}", e)
+            } finally {
+                val answer = draftReply.orEmpty().trim()
+                if (unfit) notice = ADULTS_ONLY
+                else if (answer.isNotEmpty()) keepChat(asked.copy(messages = asked.messages + ChatMessage(false, answer), updatedAt = now()))
+                draftReply = null
+                busy = false
             }
         }
     }
@@ -575,7 +618,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         holdCondensing = false
         condenseJob = viewModelScope.launch(Dispatchers.Default) {
             delay(IDLE_MS)
-            if (sharedDocs.none { it.waiting }) return@launch
+            // Condensing would push the roleplay model out of memory.
+            if (project.roleplay || sharedDocs.none { it.waiting }) return@launch
             condenseAll({ holdCondensing || busy || canStop || modelProgress != null }) { condensing = it }
         }.also { job -> job.invokeOnCompletion { condensing = null } }
     }
@@ -649,14 +693,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun checkMakers() {
         val pictureFiles = PictureSize.entries.flatMap { it.files }
         val clipFiles = ClipLength.entries.flatMap { it.files }
+        val story = listOf(StoryTeller.FILE)
         val found = withContext(Dispatchers.IO) {
-            val progress = listOf(contained.pictureModel.progress(pictureFiles), contained.videoModel.progress(clipFiles))
+            val progress = listOf(contained.pictureModel.progress(pictureFiles), contained.videoModel.progress(clipFiles), contained.storyModel.progress(story))
             Triple(progress, PictureSize.entries.filter { contained.pictureModel.ready(it.files) }.toSet(),
                 ClipLength.entries.filter { contained.videoModel.ready(it.files) }.toSet())
         }
         if (found.first.any { it?.failed == true }) notice = "A model download failed. Press download to try again."
         pictureDownload = found.first[0]?.takeIf { it.total > 0 }
         videoDownload = found.first[1]?.takeIf { it.total > 0 }
+        storyDownload = found.first[2]?.takeIf { it.total > 0 }
+        storyReady = contained.storyModel.ready(story)
         pictureSizes = found.second
         clipLengths = found.third
     }
@@ -665,6 +712,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun missingBytes(length: ClipLength) = contained.videoModel.missingBytes(length.files)
     fun download(size: PictureSize) = download(contained.pictureModel, size.files)
     fun download(length: ClipLength) = download(contained.videoModel, length.files)
+    val storyBytes get() = StoryTeller.FILE.bytes
+    fun downloadStory() = download(contained.storyModel, listOf(StoryTeller.FILE))
+    fun cancelStoryDownload() = change(contained.storyModel) { cancel() }
+    fun deleteStoryModel() {
+        if (!free()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { engine.unload(); contained.storyModel.delete() }
+            checkMakers()
+        }
+    }
     fun cancelPictureDownload() = change(contained.pictureModel) { cancel() }
     fun cancelVideoDownload() = change(contained.videoModel) { cancel() }
     fun deletePictureModel() { if (free()) change(contained.pictureModel) { delete() } }
@@ -846,7 +903,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeUseLibrary(on: Boolean) { useLibrary = on; prefs.edit().putBoolean("useLibrary", on).apply() }
 
-    fun changeInstructions(text: String) = change(project.copy(instructions = text.ifBlank { PromptBuilder.DEFAULT_INSTRUCTIONS }))
+    fun changeInstructions(text: String) {
+        if (project.roleplay && !Roleplay.adultsOnly(text)) { notice = ADULTS_ONLY; return }
+        change(project.copy(instructions = text.ifBlank { if (project.roleplay) Roleplay.DEFAULT_SCENE else PromptBuilder.DEFAULT_INSTRUCTIONS }))
+        notice = "Saved."
+    }
 
     override fun onCleared() {
         stopAsked = true
@@ -903,6 +964,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun now() = System.currentTimeMillis()
 
     companion object {
+        const val ADULTS_ONLY = "Roleplay here is for adult characters only, so that wasn't sent or saved. If you meant something else, put it another way."
         const val NO_VIDEO_CHIP = "Videos need the Snapdragon 8 Gen 2 chip, the one in the Galaxy S23 Ultra. This phone has a different one."
         private const val TAG = "Contained"
         private const val WATCHING = "You take accurate notes on videos and recordings. You never guess at what you can't see or hear."

@@ -228,7 +228,11 @@ class ProjectsAndWebTest {
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UiTest {
-    init { org.robolectric.shadows.ShadowBuild.setSystemOnChipModel("SM8550") }
+    init {
+        org.robolectric.shadows.ShadowBuild.setSystemOnChipModel("SM8550")
+        // Android's factory holds on to the first app it sees, which here is the one of the test before.
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
+    }
 
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
@@ -241,6 +245,37 @@ class UiTest {
             File(System.getProperty("java.io.tmpdir"), "contained-$name.png").outputStream()
                 .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    @Test fun roleplayHasItsOwnProjectAndModel() {
+        val app = rule.activity.application as ContainedApp
+        val seen = mutableListOf<Pair<String, List<app.contained.core.Turn>>>()
+        app.storyteller = { scene, turns, onText -> seen += scene to turns; onText("*Alex looks up.* Hey"); onText(if (turns.last().text == "Bad") "She is 16 years old" else "*Alex looks up.* Hey you.") }
+        rule.activityRule.scenario.onActivity { androidx.lifecycle.ViewModelProvider(it)[MainViewModel::class.java].createProject("Evening", roleplay = true) }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Download over Wi-Fi, 4.9 GB").fetchSemanticsNodes().isNotEmpty() }
+        shot("roleplay-setup")
+        // A file of the right length that takes no space.
+        java.io.RandomAccessFile(File(app.storyModel.dir, StoryTeller.FILE.name), "rw").use { it.setLength(StoryTeller.FILE.bytes) }
+        rule.onNodeWithText("Library").performClick()
+        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithText("Chat").performClick()
+        repeat(20) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50) } // Settings looks at the files again.
+        rule.waitUntil(10_000) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.onAllNodesWithText("Message").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Photo").assertDoesNotExist()
+        rule.onNodeWithText("Web on").assertDoesNotExist()
+        fun say(text: String) { rule.onNodeWithText("Message").performTextInput(text); rule.onNodeWithText("Send").performClick(); rule.waitForIdle() }
+        // Words that start a picture in other projects are only words here.
+        say("Draw a picture of the bar")
+        rule.waitUntil(10_000) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.onAllNodesWithText("*Alex looks up.* Hey you.").fetchSemanticsNodes().isNotEmpty() }
+        shot("roleplay")
+        rule.onNodeWithText("Save to library").assertDoesNotExist()
+        assertTrue("18 or older" in seen.single().first && "Alex" in seen.single().first)
+        say("She is 17 years old")
+        assertEquals(1, seen.size)
+        say("Bad")
+        rule.waitUntil(10_000) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); seen.size == 2 }
+        rule.waitForIdle()
+        rule.onNodeWithText("16 years old", substring = true).assertDoesNotExist()
     }
 
     @Test fun setupThenAddANoteAndASharedText() {
